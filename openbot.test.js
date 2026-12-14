@@ -196,3 +196,35 @@ test('public sandbox is isolated and never sends Kakao callbacks',async t=>{
   assert.match((await post('chat',a,'!내정보')).reply,/초기화/);
   assert.equal(calls,0);
 });
+
+test('rank command forms, multiword names and missing argument',async t=>{
+  const h=fixture(t);
+  for(const text of ['!순위 A','!A순위','! A 순위','!순위: A']) {
+    assert.equal(await h(msg(text)),'A · #2');
+  }
+  assert.match(await h(msg('!순위')),/예\)/);
+  assert.match(await h(msg('!순위 Tidal Wave')),/^Tidal Wave ·/);
+});
+test('test room accepts nickname entry and ranks before joining',async t=>{
+  const {createSandbox}=require('./sandbox');
+  const box=createSandbox(async name=>name==='Tidal Wave'?7:null);
+  t.after(box.close);
+  let session;
+  async function send(content,role='host'){
+    const data={session,action:content?'chat':'reset',role,content};
+    const req=require('node:stream').Readable.from([Buffer.from(JSON.stringify(data))]);
+    req.method='POST';
+    req.headers={'content-type':'application/json'};
+    let result;
+    await box.handle(req,{writeHead(){},end(s){result=JSON.parse(s)}});
+    session=result.session;
+    return result.reply;
+  }
+  await send();
+  assert.equal(await send('순위 Tidal Wave'),'Tidal Wave · #7');
+  assert.equal(await send('Tidal Wave순위'),'Tidal Wave · #7');
+  assert.match(await send('dim5l입장'),/^dim5l 님.*1번째/);
+  assert.match(await send('dim5l 입장'),/^dim5l 님.*2번째/);
+  assert.match(await send('!차단 1'),/차단 등록/);
+  assert.match(await send('!순위 Tidal Wave','guest'),/차단해제/);
+});

@@ -8,7 +8,7 @@ const kst = new Intl.DateTimeFormat('ko-KR', {
   timeZone:'Asia/Seoul', dateStyle:'long', timeStyle:'medium'
 });
 const help = [
-  '!내정보 · !맵이름순위 · !리더보드 [페이지]',
+  '!내정보 · !순위 맵이름 · !맵이름순위 · !리더보드 [페이지]',
   '관리자 전용 (번호는 입장 안내 또는 !내정보에서 확인)',
   '!추가 번호 맵 · !수정 번호 맵 · !삭제 번호',
   '!경고1~5 번호 · !경고확인 번호 · !경고취소 번호 · !경고초기화 번호',
@@ -16,7 +16,15 @@ const help = [
   '!감지 ON/OFF · !퇴장확인 번호 경과초 · !기본프로필 번호'
 ].join('\n');
 
-function createEngine(env, filename, lookup = createLookup()) {
+function rankName(text) {
+  const c = text.trim().replace(/^!\s*/, '');
+  if (c === '순위') return '';
+  const prefix = c.match(/^순위(?:\s+|[:：]\s*)(.+)$/u);
+  if (prefix) return prefix[1].trim();
+  return c.endsWith('순위') ? c.slice(0,-2).trim() : null;
+}
+
+function createEngine(env, filename, lookup = createLookup(), displayName = ()=>'') {
   const db = new DatabaseSync(filename);
   db.exec(`
     CREATE TABLE IF NOT EXISTS members (
@@ -55,7 +63,7 @@ function createEngine(env, filename, lookup = createLookup()) {
         const actor = get('SELECT * FROM members WHERE room=? AND uid=?',room,uid);
         if (join) {
           run('UPDATE members SET joins=joins+1 WHERE id=?',actor.id);
-          result = '#' + actor.id + ' 님, ' + kst.format(time) + ' · ' + (actor.joins+1) + '번째 입장입니다.' +
+          result = (displayName(uid) || '#' + actor.id) + ' 님, ' + kst.format(time) + ' · ' + (actor.joins+1) + '번째 입장입니다.' +
             (actor.blocked ? '\n차단 대상 재입장 · 방장 확인 필요' : '\n환영합니다!');
         } else {
           result = command(actor,d.content.trim());
@@ -72,7 +80,7 @@ function createEngine(env, filename, lookup = createLookup()) {
 
   function command(actor,c) {
     const admin = actor.uid === env.ADMIN_USER;
-    if (!admin && actor.blocked) return '';
+    if (!admin && actor.blocked) return displayName(actor.uid) ? '차단된 회원입니다. 관리자 역할에서 !차단해제 1 을 입력하세요.' : '';
     if (!admin && get('SELECT detect FROM settings WHERE room=?',room)?.detect) {
       const now = Date.now();
       const times = (recent.get(actor.id) || []).filter(x => now-x < 5000);
@@ -87,9 +95,10 @@ function createEngine(env, filename, lookup = createLookup()) {
     const [op,target,...args] = c.split(/\s+/);
     if (op === '!리더보드') return () => board(target);
     if (!/^!(추가|수정|삭제|경고[1-5]|경고취소|경고초기화|경고확인|차단|차단해제|차단목록|감지|퇴장확인|기본프로필)$/.test(op)) {
-      if (!/^!.+순위$/u.test(c)) return '';
-      const name = c.slice(1,-2).trim();
-      if (!name || name.length > 100) return '맵 이름을 1~100자로 입력하세요.';
+      if (!c.startsWith('!')) return '';
+      const name = rankName(c);
+      if (name === null) return '';
+      if (!name || name.length > 100) return '맵 이름을 입력하세요. 예) !순위 GRIEF 또는 !Tidal Wave순위';
       return async () => {
         const rank = await lookup(name);
         return name + ' · ' + (rank ? '#' + rank : '순위 미확인 (대소문자 또는 API 상태 확인)');
@@ -169,4 +178,4 @@ function createEngine(env, filename, lookup = createLookup()) {
   }
   return {handle, close:()=>db.close()};
 }
-module.exports = {createEngine};
+module.exports = {createEngine,rankName};

@@ -1,12 +1,12 @@
 'use strict';
 
 const {randomUUID} = require('node:crypto');
-const {createEngine} = require('./engine');
+const {createEngine,rankName} = require('./engine');
 const {createLookup} = require('./forum');
 
-function createSandbox() {
+function createSandbox(customLookup) {
   const sessions = new Map();
-  const lookup = createLookup(fetch,'https://gmdkoreaforum.com/api/demonlist/levels/{name}?find_by=name');
+  const lookup = customLookup || createLookup(fetch,'https://gmdkoreaforum.com/api/demonlist/levels/{name}?find_by=name',200);
   const ttl = 10*60*1000;
   let windowStart = 0, requests = 0;
   function remove(key) {
@@ -41,10 +41,11 @@ function createSandbox() {
       if (session) remove(session);
       if (sessions.size >= 64) return send(429,'테스트방이 가득 찼습니다. 잠시 후 다시 시도하세요.');
       const key = randomUUID();
+      const profile = {name:'회원'};
       const engine = createEngine({ALLOWED_ROOM:'demo',ADMIN_USER:'host',BANNED_WORDS:'금지어'},
-        ':memory:',name=>name==='GRIEF' ? lookup(name) : Promise.resolve(null));
-      sessions.set(key,{engine,time:Date.now(),id:0});
-      return send(200,'새 테스트방입니다. 먼저 입장 버튼을 누르세요.',key);
+        ':memory:',lookup,uid=>uid==='guest'?profile.name:'');
+      sessions.set(key,{engine,profile,time:Date.now(),id:0});
+      return send(200,'새 테스트방입니다. dim5l입장 또는 !순위 GRIEF 를 입력하세요.',key);
     }
     const state = sessions.get(session);
     if (!state || Date.now()-state.time>=ttl || state.id>=150) {
@@ -55,15 +56,29 @@ function createSandbox() {
         (!['host','guest'].includes(role) || typeof content!=='string' || content.length>120))) {
       return send(400,'입력값을 확인하세요.');
     }
-    if (!state.id && action!=='join') return send(400,'먼저 입장 버튼을 누르세요.');
+    const text=action==='chat'?content.trim():'';
+    const entry=text.match(/^([^!#\r\n][^\r\n]{0,29}?)\s*입장$/u);
+    const join=action==='join' || Boolean(entry);
+    if (entry) state.profile.name=entry[1].trim();
+    const rank=!join && rankName(text)!==null;
+    if (!state.id && !join && !rank) return send(400,'먼저 dim5l입장처럼 닉네임 뒤에 입장을 붙여 주세요.');
     state.time=Date.now();
     const id=++state.id;
-    const d={botGroupKey:'demo',timestamp:new Date(state.time+id).toISOString()};
-    const event=action==='join'
+    const d={botGroupKey:'demo',timestamp:new Date(state.time).toISOString()};
+    if (join) {
+      state.lastJoin=Math.max(state.time,(state.lastJoin || 0)+1);
+      d.timestamp=new Date(state.lastJoin).toISOString();
+    }
+    // A lookup before the first join must leave member #1 for the guest.
+    if (id===1 && !join) state.engine.handle({op:0,t:'MESSAGE_CREATE',
+      d:{...d,id:0,content:'',botUserKey:'guest'}});
+    const event=join
       ? {op:0,t:'CHAT_JOIN',d:{...d,user:{botUserKey:'guest'}}}
-      : {op:0,t:'MESSAGE_CREATE',d:{...d,id,content,botUserKey:role}};
+      : {op:0,t:'MESSAGE_CREATE',d:{...d,id,content:rank&&!text.startsWith('!')?'!'+text:text,botUserKey:role}};
     const reply=await state.engine.handle(event);
-    send(200,reply || '응답 없음',session);
+    send(200,reply || (role==='guest'
+      ? '회원 응답이 제한됐거나 명령이 인식되지 않았습니다. 관리자에서 !차단목록을 확인하세요.'
+      : '명령어를 확인하세요. 예) !순위 GRIEF 또는 !도움말'),session);
   }
   return {handle,close(){
     clearInterval(timer);

@@ -1,7 +1,7 @@
 'use strict';
 
 function createLookup(request = fetch, endpoint = process.env.FORUM_LOOKUP_URL ||
-  'https://gmdkoreaforum.com/api/demonlist/levels/{name}?find_by=name') {
+  'https://gmdkoreaforum.com/api/demonlist/levels/{name}?find_by=name', maxCalls = 980) {
   const cache = new Map();
   const pending = new Map();
   const calls = [];
@@ -13,7 +13,7 @@ function createLookup(request = fetch, endpoint = process.env.FORUM_LOOKUP_URL |
     if (hit && hit.until > now) return hit.value;
     if (pending.has(name)) return pending.get(name);
     while (calls.length && calls[0] <= now - 1800000) calls.shift();
-    if (calls.length >= 980 || pending.size >= 8) return null;
+    if (calls.length >= maxCalls || pending.size >= 8) return null;
     calls.push(now);
     const work = query(name).then(value => {
       if (cache.size >= 1000) cache.delete(cache.keys().next().value);
