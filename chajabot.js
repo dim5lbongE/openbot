@@ -2,7 +2,7 @@
 var ROOM = ""; // 여기에 알림에 나오는 고유한 단체방 이름 입력
 
 function levelRank(name) {
-    var url = "https://openbot-69jt.onrender.com/api/level?name=" + encodeURIComponent(name);
+    var url = "https://gmdkoreaforum.com/api/demonlist/levels/" + encodeURIComponent(name) + "?find_by=name";
     var con = new java.net.URL(url).openConnection();
     var reader;
     try {
@@ -10,20 +10,25 @@ function levelRank(name) {
         con.setReadTimeout(25000);
         con.setInstanceFollowRedirects(false);
         var code = Number(con.getResponseCode());
+        if (code === 404) return null;
         if (code !== 200) throw Error("HTTP " + code);
         reader = new java.io.BufferedReader(new java.io.InputStreamReader(con.getInputStream(), "UTF-8"));
-        var rank = JSON.parse(String(reader.readLine())).rank;
+        var body = [], line;
+        while ((line = reader.readLine()) != null) body.push(String(line));
+        var result = JSON.parse(body.join("\n"));
+        if (result.status !== "success" || !result.data) throw Error("API");
+        if (result.data.level_name !== name) return null;
+        var rank = Number(result.data.level_rank);
         return typeof rank === "number" && rank > 0 && rank % 1 === 0 ? rank : null;
     } finally {
-        if (reader) reader.close();
-        con.disconnect();
+        try { if (reader) reader.close(); } finally { con.disconnect(); }
     }
 }
 
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("순위 v2 로드 완료");
+diag("한국포럼 직결 v3 로드 완료");
 var lastNotice = 0;
 
 function onNotificationPosted(sbn, sm) {
@@ -42,11 +47,12 @@ function answer(replier, text) {
 
 function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMultiChat) {
     if (!msg) return;
-    var text = String(msg).trim();
+    var text = String(msg).replace(/[\u200b\ufeff]/g,"").trim().replace(/^！/,"!");
     var match = /^!순위[ \t]+(.+)$/.exec(text) || /^!(.+)순위$/.exec(text);
     if (!match && text !== "!순위") return;
     var pkg = String(packageName);
-    var debug = pkg === "com.darktornado.chatbot" || pkg === "com.darktornado.chatbot.debug";
+    var debug = pkg === "com.darktornado.chatbot" || pkg === "com.darktornado.chatbot.debug" ||
+        (!ROOM.trim() && (packageName == null || pkg === "" || pkg === "debug"));
     if (!debug) {
         if (pkg !== "com.kakao.talk") return diag("패키지 미확인 · 로거 자체 검사 이용");
         if (String(isMultiChat) === "true") return diag("듀얼 메신저 제외");
@@ -71,8 +77,9 @@ function rankReply(text, match, replier) {
         diag(rank ? "조회 성공" : "순위 미확인");
         result = name+" · "+(rank ? "#"+rank : "순위 미확인");
     } catch (err) {
-        diag(/timeout|timed out/i.test(String(err)) ? "조회 시간 초과" : "순위 서버 요청 오류");
-        result = "순위 서버 연결 실패 · 잠시 후 다시 시도해 주세요.";
+        var error = String(err);
+        diag(/timeout|timed out/i.test(error) ? "조회 시간 초과" : "한국포럼 요청 오류");
+        result = "한국포럼 연결 실패 · 잠시 후 다시 시도해 주세요.";
     }
     answer(replier,result);
 }

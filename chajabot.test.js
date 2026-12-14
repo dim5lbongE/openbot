@@ -49,14 +49,16 @@ test('연결 점검은 서버 호출 없이 응답하고 필터 진단에는 개
   assert.doesNotMatch(logs.join(),/비공개방|GRIEF|닉/);
 });
 test('자바 HTTP 응답 숫자 변환과 느린 요청 제한, 종료 처리',()=>{
-  let closed=false,done=false,read,connect;
+  let closed=false,done=false,read,connect,url;
+  const lines=['{"status":"success",','"data":{"level_name":"Tidal Wave","level_rank":7,"pointercrate_rank":3}}'];
   const con={setConnectTimeout:v=>connect=v,setReadTimeout:v=>read=v,setInstanceFollowRedirects(){},
     getResponseCode:()=>new Number(200),getInputStream(){},disconnect:()=>done=true};
-  const ctx={java:{net:{URL:class{openConnection(){return con}}},io:{InputStreamReader:class{},BufferedReader:class{
-    readLine(){return '{"rank":1}'} close(){closed=true}
+  const ctx={java:{net:{URL:class{constructor(u){url=u}openConnection(){return con}}},io:{InputStreamReader:class{},BufferedReader:class{
+    readLine(){return lines.shift()??null} close(){closed=true}
   }}}};
   vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
-  assert.equal(ctx.levelRank('GRIEF'),1);
+  assert.equal(ctx.levelRank('Tidal Wave'),7);
+  assert.equal(url,'https://gmdkoreaforum.com/api/demonlist/levels/Tidal%20Wave?find_by=name');
   assert.ok(closed&&done&&connect>=15000&&read>=25000);
 });
 test('채자봇 내부 패키지는 ROOM 없이도 조회하며 다른 앱과 카톡방은 제외',()=>{
@@ -78,4 +80,9 @@ test('빈 ROOM 자가검사 결과는 로거로만 전달',()=>{
  runnable.run();assert.match(logs.join(),/자가검사 GRIEF #1/);
  runnable=null;vm.runInNewContext(src.replace('var ROOM = "";','var ROOM = "방";'),ctx);
  assert.equal(runnable,null);
+});
+test('다섯 인자 디버그 호출은 빈 ROOM에서만 허용',()=>{
+ const {ctx,calls}=setup(),out=[];
+ const run=()=>ctx.response('디버그','！GRIEF순위','닉',false,{reply:s=>out.push(s)});
+ run();ctx.ROOM='방';run();assert.deepEqual(calls,['GRIEF']);assert.match(out[0],/#1/);
 });
