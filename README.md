@@ -14,6 +14,8 @@
 
 ## 채자봇으로 시작하기
 
+먼저 ROOM을 빈 문자열로 둔 채 리로드하고 로거에서 자가검사 GRIEF 결과를 확인합니다. 카톡에는 전송하지 않습니다. 이후 실제 방 제목을 입력하고 다시 리로드합니다. 디버그 룸의 패키지 값은 앱 버전에 따라 다를 수 있습니다.
+
 1. Google Play에서 [Dark Tornado의 채팅 자동응답 봇](https://play.google.com/store/apps/details?id=com.darktornado.chatbot)을 설치합니다. 기존 openbot APK는 필요 없습니다. 다른 자동 답장 봇은 꺼 두세요.
 2. JavaScript 레거시 API로 봇을 만들고 [스크립트 전체](https://raw.githubusercontent.com/dim5lbongE/openbot/main/chajabot.js)를 붙여 넣습니다. ROOM에 알림에 표시되는 정확한 방 이름을 넣습니다. 동명 방은 구별할 수 없으니 이름이 고유한 시험방을 사용하세요.
 3. 저장 및 컴파일 후 봇을 켭니다. 알림 접근은 다른 앱의 알림도 볼 수 있는 권한입니다. 신뢰하는 경우에만 허용하고 수신 대상은 카카오톡만 선택하세요. 카톡의 해당 방 알림, 보낸 사람과 메시지 표시, 바로 답장이 필요합니다.

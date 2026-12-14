@@ -59,3 +59,23 @@ test('자바 HTTP 응답 숫자 변환과 느린 요청 제한, 종료 처리',(
   assert.equal(ctx.levelRank('GRIEF'),1);
   assert.ok(closed&&done&&connect>=15000&&read>=25000);
 });
+test('채자봇 내부 패키지는 ROOM 없이도 조회하며 다른 앱과 카톡방은 제외',()=>{
+ const {ctx,send,calls}=setup();
+ assert.match(send('!순위','테스트',false,'com.darktornado.chatbot'),/예/);
+ assert.match(send('!GRIEF순위','테스트',false,'com.darktornado.chatbot'),/#1/);
+ assert.equal(send('!GRIEF순위','테스트',false,'other'),undefined);
+ assert.equal(send('!GRIEF순위','테스트'),undefined);
+ ctx.ROOM='방';
+ assert.equal(send('!GRIEF순위','테스트'),undefined);
+ assert.deepEqual(calls,['GRIEF']);
+});
+test('빈 ROOM 자가검사 결과는 로거로만 전달',()=>{
+ const logs=[];let runnable;
+ const ctx={Log:{i:s=>logs.push(s)},java:{lang:{Thread:class{constructor(r){runnable=r}start(){}},Runnable:class{constructor(r){return r}}}}};
+ const src=fs.readFileSync('chajabot.js','utf8');
+ vm.runInNewContext(src,ctx);
+ ctx.levelRank=n=>n==='GRIEF'?1:null;
+ runnable.run();assert.match(logs.join(),/자가검사 GRIEF #1/);
+ runnable=null;vm.runInNewContext(src.replace('var ROOM = "";','var ROOM = "방";'),ctx);
+ assert.equal(runnable,null);
+});

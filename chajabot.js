@@ -23,10 +23,14 @@ function levelRank(name) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("코드 로드 완료");
+diag("순위 v2 로드 완료");
+var lastNotice = 0;
 
 function onNotificationPosted(sbn, sm) {
-    if (sbn && String(sbn.getPackageName()) === "com.kakao.talk") diag("카톡 알림 수신");
+    if (sbn && String(sbn.getPackageName()) === "com.kakao.talk" && Date.now()-lastNotice >= 15000) {
+        lastNotice = Date.now();
+        diag("카톡 알림 수신");
+    }
 }
 
 function answer(replier, text) {
@@ -41,12 +45,20 @@ function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMult
     var text = String(msg).trim();
     var match = /^!순위[ \t]+(.+)$/.exec(text) || /^!(.+)순위$/.exec(text);
     if (!match && text !== "!순위") return;
-    if (String(packageName) !== "com.kakao.talk") return diag("카톡 패키지 아님 · 디버깅 룸 제외");
-    if (String(isMultiChat) === "true") return diag("듀얼 메신저 제외");
-    if (String(isGroupChat) !== "true") return diag("단체방 인식 실패");
-    if (!ROOM.trim()) return diag("ROOM 미설정");
-    if (String(room) !== ROOM) return diag("방 이름 불일치");
-    diag("순위 명령 인식");
+    var pkg = String(packageName);
+    var debug = pkg === "com.darktornado.chatbot" || pkg === "com.darktornado.chatbot.debug";
+    if (!debug) {
+        if (pkg !== "com.kakao.talk") return diag("패키지 미확인 · 로거 자체 검사 이용");
+        if (String(isMultiChat) === "true") return diag("듀얼 메신저 제외");
+        if (String(isGroupChat) !== "true") return diag("단체방 인식 실패");
+        if (!ROOM.trim()) return diag("ROOM 미설정");
+        if (String(room) !== ROOM) return diag("방 이름 불일치");
+    }
+    diag(debug ? "디버그 명령 인식" : "순위 명령 인식");
+    rankReply(text, match, replier);
+}
+
+function rankReply(text, match, replier) {
     if (text === "!순위") return answer(replier,"예) !순위 GRIEF");
     var name = match[1].trim();
     if (!name || name.length > 100 || !/^[a-zA-Z0-9가-힣 ._!?&()'+-]+$/.test(name) || /^\.+$/.test(name)) {
@@ -63,4 +75,18 @@ function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMult
         result = "순위 서버 연결 실패 · 잠시 후 다시 시도해 주세요.";
     }
     answer(replier,result);
+}
+
+// ROOM을 비운 상태에서만 고정 맵으로 1회 검사. 실제 카톡에는 보내지 않습니다.
+function selfCheck() {
+    try {
+        var n = levelRank("GRIEF");
+        diag(n ? "자가검사 GRIEF #" + n : "자가검사 순위 미확인");
+    } catch (e) { diag("자가검사 서버 조회 실패"); }
+}
+if (!ROOM.trim() && typeof java !== "undefined" && java.lang) {
+    try {
+        diag("자가검사 시작 · 카톡 답장 꺼짐");
+        new java.lang.Thread(new java.lang.Runnable({run:selfCheck})).start();
+    } catch (e) { diag("자가검사 시작 실패"); }
 }
