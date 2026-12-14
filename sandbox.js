@@ -41,9 +41,9 @@ function createSandbox(customLookup) {
       if (session) remove(session);
       if (sessions.size >= 64) return send(429,'테스트방이 가득 찼습니다. 잠시 후 다시 시도하세요.');
       const key = randomUUID();
-      const profile = {name:'회원'};
+      const profile = {active:'guest',names:new Map()};
       const engine = createEngine({ALLOWED_ROOM:'demo',ADMIN_USER:'host',BANNED_WORDS:'금지어'},
-        ':memory:',lookup,uid=>uid==='guest'?profile.name:'');
+        ':memory:',lookup,uid=>profile.names.get(uid)||'');
       sessions.set(key,{engine,profile,time:Date.now(),id:0});
       return send(200,'새 테스트방입니다. dim5l입장 또는 !순위 GRIEF 를 입력하세요.',key);
     }
@@ -59,7 +59,13 @@ function createSandbox(customLookup) {
     const text=action==='chat'?content.trim():'';
     const entry=text.match(/^([^!#\r\n][^\r\n]{0,29}?)\s*입장$/u);
     const join=action==='join' || Boolean(entry);
-    if (entry) state.profile.name=entry[1].trim();
+    if (join) {
+      const p=state.profile;
+      const name=entry ? entry[1].trim() : p.names.get(p.active)||'회원';
+      p.active = p.names.size ? 'guest:'+name : 'guest';
+      for (const [uid,known] of p.names) if (known===name) p.active=uid;
+      p.names.set(p.active,name);
+    }
     const rank=!join && rankName(text)!==null;
     if (!state.id && !join && !rank) return send(400,'먼저 dim5l입장처럼 닉네임 뒤에 입장을 붙여 주세요.');
     state.time=Date.now();
@@ -73,8 +79,8 @@ function createSandbox(customLookup) {
     if (id===1 && !join) state.engine.handle({op:0,t:'MESSAGE_CREATE',
       d:{...d,id:0,content:'',botUserKey:'guest'}});
     const event=join
-      ? {op:0,t:'CHAT_JOIN',d:{...d,user:{botUserKey:'guest'}}}
-      : {op:0,t:'MESSAGE_CREATE',d:{...d,id,content:rank&&!text.startsWith('!')?'!'+text:text,botUserKey:role}};
+      ? {op:0,t:'CHAT_JOIN',d:{...d,user:{botUserKey:state.profile.active}}}
+      : {op:0,t:'MESSAGE_CREATE',d:{...d,id,content:rank&&!text.startsWith('!')?'!'+text:text,botUserKey:role==="guest"?state.profile.active:role}};
     const reply=await state.engine.handle(event);
     send(200,reply || (role==='guest'
       ? '회원 응답이 제한됐거나 명령이 인식되지 않았습니다. 관리자에서 !차단목록을 확인하세요.'

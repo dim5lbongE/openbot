@@ -78,6 +78,7 @@ test('hardest CRUD and ranking',async t=>{
 });
 test('optional moderation only sees delivered messages',t=>{
   const h = fixture(t);
+  h(msg('!감지 OFF'));
   assert.equal(h(msg('bad','user')),'');
   h(msg('!감지 ON'));
   assert.match(h(msg('BAD','user')),/금지어/);
@@ -224,6 +225,7 @@ test('test room accepts nickname entry and ranks before joining',async t=>{
   assert.equal(await send('순위 Tidal Wave'),'Tidal Wave · #7');
   assert.equal(await send('Tidal Wave순위'),'Tidal Wave · #7');
   assert.match(await send('dim5l입장'),/^dim5l 님.*1번째/);
+  assert.match(await send('other입장'),/^other 님.*1번째/);
   assert.match(await send('dim5l 입장'),/^dim5l 님.*2번째/);
   assert.match(await send('!차단 1'),/차단 등록/);
   assert.match(await send('!순위 Tidal Wave','guest'),/차단해제/);
@@ -266,4 +268,54 @@ test('setup requires authentication and webhook proof, no token disclosure',asyn
   assert.equal(next.result.ADMIN_USER,'admin');
   assert.ok(!JSON.stringify(next).includes('local'));
   assert.equal((await (await fetch(url+'/health')).json()).kakaoConfigured,false);
+});
+
+test('custom notice, rules and automatic strikes survive real join sequences',t=>{
+  const h=fixture(t);
+  assert.match(h(msg('!공지설정 오늘 대회')),/설정 완료/);
+  h(msg('!규칙설정 서로 존중'));
+  h(msg('!금지어설정 스팸,광고'));
+  assert.match(h(msg('!공지설정 바꾸기','user')),/관리자/);
+  const again={...enter,d:{...enter.d,timestamp:'2026-06-10T12:35:00Z'}};
+  assert.match(h(again),/2번째.*\n환영.*\n.*오늘 대회\n.*서로 존중/);
+  assert.equal(h(again),'');
+  for(let i=1;i<=5;i++){
+    const event=msg('스팸 광고','user');
+    assert.ok(h(event).includes('경고 '+i+'/5'));
+    assert.equal(h(event),'');
+  }
+  assert.equal(h(msg('!내정보','user')),'');
+  assert.match(h(msg('!차단목록')),/#1/);
+  assert.match(h({...enter,d:{...enter.d,timestamp:'2026-06-11T12:35:00Z'}}),/3번째.*\n차단 대상/);
+  assert.match(h({...enter,d:{...enter.d,user:{botUserKey:'other'}}}),/1번째/);
+});
+test('spam counts once per five messages and expires',()=>{
+  const {checkViolation}=require('./openbot-android');
+  const recent={};
+  for(let i=0;i<4;i++)assert.equal(checkViolation(recent,1,'hi',[],i),'');
+  assert.equal(checkViolation(recent,1,'hi',[],6000),'');
+  for(let i=1;i<4;i++)assert.equal(checkViolation(recent,1,'hi',[],6000+i),'');
+  assert.equal(checkViolation(recent,1,'hi',[],6004),'도배');
+  assert.equal(checkViolation(recent,1,'hi',[],6005),'');
+});
+test('Android notifications: room isolation, no join inference, dedup and saved block',()=>{
+  const {makeAndroidBot}=require('./openbot-android');
+  let data=null;
+  const db={readObject:()=>data,writeObject:(_,s)=>{data=structuredClone(s)}};
+  const config={room:'test',channelId:'987',words:['spam'],notice:'notice',rules:'rules',greetFirstMessage:true};
+  const answers=[];
+  const base={packageName:'com.kakao.talk',isGroupChat:true,room:'test',channelId:987,
+    author:{hash:'sender'},content:'hello',logId:1,reply:s=>answers.push(s)};
+  const handle=makeAndroidBot(config,db);
+  handle({...base,channelId:123});
+  handle({...base,author:{}});
+  assert.equal(answers.length,0);
+  handle(base);
+  handle(base);
+  assert.equal(answers.length,1);
+  assert.doesNotMatch(answers[0],/번째/);
+  for(let i=2;i<=6;i++)handle({...base,logId:i,content:'spam'});
+  assert.match(answers.at(-1),/자동 차단/);
+  makeAndroidBot(config,db)({...base,logId:7,content:'!공지'});
+  assert.equal(answers.length,6);
 });

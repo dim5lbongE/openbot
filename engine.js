@@ -1,5 +1,6 @@
 'use strict';
 
+const {checkViolation,warningText} = require('./openbot-android');
 const {DatabaseSync} = require('node:sqlite');
 const {createHash} = require('node:crypto');
 const {createLookup} = require('./forum');
@@ -8,11 +9,12 @@ const kst = new Intl.DateTimeFormat('ko-KR', {
   timeZone:'Asia/Seoul', dateStyle:'long', timeStyle:'medium'
 });
 const help = [
-  '!내정보 · !순위 맵이름 · !맵이름순위 · !리더보드 [페이지]',
+  '!공지 · !규칙 · !내정보 · !순위 맵이름 · !맵이름순위 · !리더보드 [페이지]',
   '관리자 전용 (번호는 입장 안내 또는 !내정보에서 확인)',
   '!추가 번호 맵 · !수정 번호 맵 · !삭제 번호',
   '!경고1~5 번호 · !경고확인 번호 · !경고취소 번호 · !경고초기화 번호',
   '!차단 번호 · !차단해제 번호 · !차단목록 [페이지]',
+  '!공지설정 내용 · !규칙설정 내용 · !금지어설정 단어1,단어2',
   '!감지 ON/OFF · !퇴장확인 번호 경과초 · !기본프로필 번호'
 ].join('\n');
 
@@ -34,10 +36,14 @@ function createEngine(env, filename, lookup = createLookup(), displayName = ()=>
     );
     CREATE TABLE IF NOT EXISTS seen (hash TEXT PRIMARY KEY, received INTEGER);
     CREATE INDEX IF NOT EXISTS seen_time ON seen(received);
+    CREATE TABLE IF NOT EXISTS notices(room TEXT, name TEXT, value TEXT, PRIMARY KEY(room,name));
     CREATE TABLE IF NOT EXISTS settings(room TEXT PRIMARY KEY, detect INTEGER);
   `);
   const words = (env.BANNED_WORDS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
-  const recent = new Map();
+  let recent = Object.create(null);
+  const defaults = {'!공지':'오픈프로필로 참여해 주세요. !도움말로 명령어를 확인하세요.',
+    '!규칙':'도배와 금지어 사용을 삼가 주세요. 경고 5회부터 봇 이용이 제한됩니다.', '!금지어':words.join(',')};
+  const setting = name => get('SELECT value FROM notices WHERE room=? AND name=?',room,name)?.value ?? defaults[name];
   const room = env.ALLOWED_ROOM;
   const get = (sql,...args) => db.prepare(sql).get(...args);
   const run = (sql,...args) => db.prepare(sql).run(...args);
@@ -63,8 +69,8 @@ function createEngine(env, filename, lookup = createLookup(), displayName = ()=>
         const actor = get('SELECT * FROM members WHERE room=? AND uid=?',room,uid);
         if (join) {
           run('UPDATE members SET joins=joins+1 WHERE id=?',actor.id);
-          result = (displayName(uid) || '#' + actor.id) + ' 님, ' + kst.format(time) + ' · ' + (actor.joins+1) + '번째 입장입니다.' +
-            (actor.blocked ? '\n차단 대상 재입장 · 방장 확인 필요' : '\n환영합니다!');
+          result = (displayName(uid) || '#' + actor.id) + ' 님, ' + kst.format(time) + ' · ' + (actor.joins+1) + '번째 입장입니다.' + (displayName(uid)?' (회원 #'+actor.id+')':'') +
+            (actor.blocked ? '\n차단 대상 재입장 · 방장 확인 필요' : '\n환영합니다!\n📢 공지 · '+setting('!공지')+'\n📋 규칙 · '+setting('!규칙'));
         } else {
           result = command(actor,d.content.trim());
         }
@@ -80,15 +86,23 @@ function createEngine(env, filename, lookup = createLookup(), displayName = ()=>
 
   function command(actor,c) {
     const admin = actor.uid === env.ADMIN_USER;
-    if (!admin && actor.blocked) return displayName(actor.uid) ? '차단된 회원입니다. 관리자 역할에서 !차단해제 1 을 입력하세요.' : '';
-    if (!admin && get('SELECT detect FROM settings WHERE room=?',room)?.detect) {
-      const now = Date.now();
-      const times = (recent.get(actor.id) || []).filter(x => now-x < 5000);
-      times.push(now);
-      recent.set(actor.id,times.slice(-5));
-      if (times.length === 5) return '도배 의심 · #' + actor.id + ' 님, 잠시 쉬어 주세요.';
-      if (times.length > 5) return '';
-      if (words.some(w => c.toLowerCase().includes(w))) return '금지어 감지 · #' + actor.id + ' 님, 주의해 주세요.';
+    if (!admin && actor.blocked) return displayName(actor.uid) ? '차단된 회원입니다. 관리자 역할에서 !차단해제 '+actor.id+' 을 입력하세요.' : '';
+    if (!admin && c && (get('SELECT detect FROM settings WHERE room=?',room)?.detect ?? 1)) {
+      const reason=checkViolation(recent,actor.id,c,setting('!금지어').split(','),Date.now());
+      if (reason) {
+        const count=actor.warnings+1;
+        run('UPDATE members SET warnings=?,blocked=? WHERE id=?',count,Number(count>=5),actor.id);
+        return warningText('#'+actor.id,reason,count);
+      }
+    }
+    if (c==='!공지' || c==='!규칙') return setting(c);
+    const edit = c.match(/^(!(?:공지|규칙|금지어))설정(?:\s+([\s\S]+))?$/);
+    if (edit) {
+      if (!admin) return '관리자 전용 명령어입니다.';
+      const [,name,value]=edit;
+      if (!value || value.length>300) return '내용을 1~300자로 입력하세요.';
+      run('INSERT OR REPLACE INTO notices VALUES (?,?,?)',room,name,value);
+      return name.slice(1)+' 설정 완료';
     }
     if (c === '!도움말') return help;
     if (c === '!내정보') return '#' + actor.id + ' · 입장 ' + actor.joins + '회 · 경고 ' + actor.warnings + '회';
@@ -108,7 +122,7 @@ function createEngine(env, filename, lookup = createLookup(), displayName = ()=>
     if (op === '!감지') {
       if (!['ON','OFF'].includes(target)) return '!감지 ON 또는 !감지 OFF';
       run('INSERT OR REPLACE INTO settings VALUES (?,?)',room,Number(target === 'ON'));
-      recent.clear();
+      recent=Object.create(null);
       return '도배·금지어 감지 ' + target;
     }
     if (op === '!차단목록') {
@@ -139,7 +153,7 @@ function createEngine(env, filename, lookup = createLookup(), displayName = ()=>
     } else if (args.length) return '사용법은 !도움말을 확인하세요.';
     if (op === '!삭제') m.hardest = null;
     if (op === '!차단') m.blocked = 1;
-    if (op === '!차단해제') m.blocked = 0;
+    if (op === '!차단해제') { m.blocked = 0; delete recent[m.id]; }
     if (/^!경고[1-5]$/.test(op)) {
       m.warnings += Number(op.slice(-1));
       if (m.warnings >= 5) m.blocked = 1;
