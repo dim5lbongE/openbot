@@ -21,6 +21,7 @@ function createServer(env=process.env, request=fetch, lookup) {
   const filename = env.DB_PATH || path.join(__dirname,'data','openbot.sqlite');
   fs.mkdirSync(path.dirname(filename),{recursive:true});
   const engine = createEngine(env,filename,lookup);
+  const android = require('./android-api').androidAPI(lookup);
   const sandbox = require('./sandbox').createSandbox();
   const setup = require('./setup').createSetup(env);
   const configured = Boolean(env.BOT_TOKEN && env.ALLOWED_ROOM && env.WEBHOOK_SECRET);
@@ -47,6 +48,9 @@ function createServer(env=process.env, request=fetch, lookup) {
     res.setHeader('X-Content-Type-Options','nosniff');
     const end = (status,body='') => {res.statusCode=status; res.end(body)};
     const route = req.url.split('?')[0];
+    if (route === '/api/level' || route === '/android') {
+      return android(req,res).catch(()=>{if(!res.headersSent) end(503);else res.destroy()});
+    }
     if (route === '/test/event') {
       return sandbox.handle(req,res).catch(()=>{if (!res.headersSent) end(500)});
     }

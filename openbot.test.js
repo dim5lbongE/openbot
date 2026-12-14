@@ -319,3 +319,20 @@ test('Android notifications: room isolation, no join inference, dedup and saved 
   makeAndroidBot(config,db)({...base,logId:7,content:'!공지'});
   assert.equal(answers.length,6);
 });
+
+test('Android download and constrained rank lookup',async t=>{
+  const queries=[];
+  const server=createServer(env,undefined,async name=>{queries.push(name);return 7});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  const url='http://127.0.0.1:'+server.address().port;
+  const apk=await fetch(url+'/android');
+  assert.equal(apk.headers.get('content-type'),'application/vnd.android.package-archive');
+  assert.deepEqual(Buffer.from(await apk.arrayBuffer()),fs.readFileSync(join(__dirname,'downloads','openbot-3.5.0.apk')));
+  for(const name of ['..','https://example.org/path','','a'.repeat(101)]) {
+    assert.equal((await fetch(url+'/api/level?name='+encodeURIComponent(name))).status,400);
+  }
+  assert.deepEqual(await (await fetch(url+'/api/level?name=Tidal+Wave')).json(),{rank:7});
+  assert.deepEqual(queries,['Tidal Wave']);
+});
