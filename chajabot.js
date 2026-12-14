@@ -1,5 +1,4 @@
-// 채팅 자동응답 봇 · JavaScript 레거시 API · ROOM 설정 후 컴파일
-var ROOM = ""; // 여기에 알림에 나오는 고유한 단체방 이름 입력
+// 채자봇 레거시 API · 모든 카카오톡 방(개인톡 포함)에서 순위 명령에 응답합니다.
 
 function levelRank(name) {
     var url = "https://gmdkoreaforum.com/api/demonlist/levels/" + encodeURIComponent(name) + "?find_by=name";
@@ -28,20 +27,20 @@ function levelRank(name) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한국포럼 직결 v4 로드 완료");
-var lastNotice = 0, lastMissing = 0;
+diag("한국포럼 직결 v5 · 방 제한 없음 로드 완료");
+var lastNotice = 0;
 
 var loadedAt = Date.now();
 var recent = {};
-var lastStamp = 0;
+var stamps = {};
 function clean(s) {
     return s == null ? "" : String(s).replace(/[\u200b\ufeff]/g,"").trim();
 }
 function command(s) {
     return clean(s).replace(/^！/,"!");
 }
-function allowedOnce(text) {
-    var now = Date.now(), key = "q:"+text;
+function allowedOnce(key) {
+    var now = Date.now();
     for (var old in recent) if (now-recent[old] >= 4000) delete recent[old];
     if (recent[key]) return false;
     recent[key] = now;
@@ -68,30 +67,30 @@ function noticeCommand(sbn) {
     var sub=clean(b.getCharSequence("android.subText"));
     var title=clean(b.getCharSequence("android.title"));
     var group=b.getBoolean("android.isGroupConversation",false);
-    var room=conversation || sub || (group ? title : "");
+    var room=conversation || sub || title;
     var items=b.getParcelableArray("android.messages");
     var item=items && items.length ? items[items.length-1] : null;
     var body=command(item ? item.getCharSequence("text") : b.getCharSequence("android.text"));
-    if (!item && title===room) body=body.replace(/^[^:\n]{1,60}:\s+(?=[!！])/,"");
+    if (!item && title===room && (group || conversation || sub)) body=body.replace(/^[^:\n]{1,60}:\s+(?=[!！])/,"");
     body=command(body);
     var match=/^!순위[ \t]+(.+)$/.exec(body) || /^!(.+)순위$/.exec(body);
-    if (!match && body!=="!순위") {
-        if(room===clean(ROOM) && Date.now()-lastMissing>=15000) { lastMissing=Date.now(); diag("대상 방 수신 · 순위 명령 본문 미확인"); }
-        return;
-    }
-    if (!room || room!==clean(ROOM)) return diag(room?"알림 방 이름 불일치":"알림에 단체방 제목 없음");
+    if (!match && body!=="!순위") return;
+    var key=JSON.stringify([room,body]);
+    var channel=typeof sbn.getKey==="function" ? String(sbn.getKey()) : room;
+    var stampKey=JSON.stringify([channel,body]);
     var stamp=Number(item ? item.getLong("time",0) : sbn.getPostTime());
     var now=Date.now();
-    if (!stamp || stamp<loadedAt || stamp<=lastStamp || now-stamp>30000 || stamp>now+5000) return;
+    if (!stamp || stamp<loadedAt || stamp<=stamps[stampKey] || now-stamp>30000 || stamp>now+5000) return;
     var os=Packages.android;
     if (!os.os.Process.myUserHandle().equals(sbn.getUser())) return;
     var button=findButton(n,Number(os.os.Build.VERSION.SDK_INT));
-    if (!button) return diag("대상 방 일치 · 사용 가능한 답장 버튼 없음");
-    lastStamp=stamp;
-    if (!allowedOnce(body)) return;
+    if (!button) return diag("명령 수신 · 사용 가능한 답장 버튼 없음");
+    for (var k in stamps) if (now-stamps[k]>30000) delete stamps[k];
+    stamps[stampKey]=stamp;
+    if (!allowedOnce(key)) return;
     diag("알림에서 순위 명령 인식");
     var reply={reply:function(value) {
-        if (Date.now()-now>45000 || room!==clean(ROOM)) return false;
+        if (Date.now()-now>45000) return false;
         var intent=new os.content.Intent(), result=new os.os.Bundle();
         result.putCharSequence(button.key,String(value));
         os.app.RemoteInput.addResultsToIntent(button.inputs,intent,result);
@@ -104,7 +103,7 @@ function noticeCommand(sbn) {
             rankReply(body,match,reply);
         }})).start();
     } catch (e) {
-        delete recent["q:"+body];
+        delete recent[key];
         diag("알림 조회 스레드 시작 실패");
     }
 }
@@ -114,7 +113,6 @@ function onNotificationPosted(sbn, sm) {
         lastNotice=Date.now();
         diag("카톡 알림 수신");
     }
-    if (!clean(ROOM)) return;
     try { noticeCommand(sbn); } catch (e) { diag("알림 형식 또는 권한 확인 필요"); }
 }
 
@@ -132,14 +130,11 @@ function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMult
     if (!match && text !== "!순위") return;
     var pkg = String(packageName);
     var debug = pkg === "com.darktornado.chatbot" || pkg === "com.darktornado.chatbot.debug" ||
-        (!ROOM.trim() && (packageName == null || pkg === "" || pkg === "debug"));
+        (packageName == null || pkg === "" || pkg === "debug");
     if (!debug) {
-        if (pkg !== "com.kakao.talk") return diag("패키지 미확인 · 로거 자체 검사 이용");
+        if (pkg !== "com.kakao.talk") return diag("다른 앱 제외");
         if (String(isMultiChat) === "true") return diag("듀얼 메신저 제외");
-        if (String(isGroupChat) !== "true") return diag("단체방 인식 실패");
-        if (!ROOM.trim()) return diag("ROOM 미설정");
-        if (!clean(ROOM) || clean(room) !== clean(ROOM)) return diag("방 이름 불일치");
-        if (!allowedOnce(text)) return;
+        if (!allowedOnce(JSON.stringify([clean(room),text]))) return;
     }
     diag(debug ? "디버그 명령 인식" : "순위 명령 인식");
     rankReply(text, match, replier);
@@ -163,18 +158,4 @@ function rankReply(text, match, replier) {
         result = "한국포럼 연결 실패 · 잠시 후 다시 시도해 주세요.";
     }
     answer(replier,result);
-}
-
-// ROOM을 비운 상태에서만 고정 맵으로 1회 검사. 실제 카톡에는 보내지 않습니다.
-function selfCheck() {
-    try {
-        var n = levelRank("GRIEF");
-        diag(n ? "자가검사 GRIEF #" + n : "자가검사 순위 미확인");
-    } catch (e) { diag("자가검사 서버 조회 실패"); }
-}
-if (!ROOM.trim() && typeof java !== "undefined" && java.lang) {
-    try {
-        diag("자가검사 시작 · 카톡 답장 꺼짐");
-        new java.lang.Thread(new java.lang.Runnable({run:selfCheck})).start();
-    } catch (e) { diag("자가검사 시작 실패"); }
 }
