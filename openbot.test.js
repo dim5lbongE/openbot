@@ -329,7 +329,7 @@ test('Android download and constrained rank lookup',async t=>{
   const url='http://127.0.0.1:'+server.address().port;
   const apk=await fetch(url+'/android');
   assert.equal(apk.headers.get('content-type'),'application/vnd.android.package-archive');
-  assert.deepEqual(Buffer.from(await apk.arrayBuffer()),fs.readFileSync(join(__dirname,'downloads','openbot-3.5.0.apk')));
+  assert.deepEqual(Buffer.from(await apk.arrayBuffer()),fs.readFileSync(join(__dirname,'downloads','openbot-3.6.0.apk')));
   for(const name of ['..','https://example.org/path','','a'.repeat(101)]) {
     assert.equal((await fetch(url+'/api/level?name='+encodeURIComponent(name))).status,400);
   }

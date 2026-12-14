@@ -2,7 +2,7 @@
 const {createLookup} = require('./forum');
 const fs = require('node:fs');
 const path = require('node:path');
-const filename='openbot-3.5.0.apk';
+const filename='openbot-3.6.0.apk';
 
 function androidAPI(lookup=createLookup(fetch,'https://gmdkoreaforum.com/api/demonlist/levels/{name}?find_by=name',250)) {
   let start=0,count=0;

@@ -37,13 +37,13 @@ public class RoomService extends AccessibilityService {
     }
     protected void onServiceConnected(){
         settings=getSharedPreferences(Main.PREF,0);
-        settings.edit().putBoolean("enabled",false).putString("status","선택한 모드로 시작하세요.").apply();
+        if(!settings.getBoolean("background",false))settings.edit().putBoolean("enabled",false).putString("status","선택한 모드로 시작하세요.").apply();
         Main.connected=true;
     }
     public void onInterrupt(){stop();}
     public void onDestroy(){stop();Main.connected=false;worker.shutdownNow();super.onDestroy();}
     void stop(){
-        if(settings!=null)settings.edit().putBoolean("enabled",false).apply();
+        if(settings!=null&&!settings.getBoolean("background",false))settings.edit().putBoolean("enabled",false).apply();
         handler.removeCallbacksAndMessages(null);clearSession();
     }
     void clearSession(){
@@ -51,7 +51,7 @@ public class RoomService extends AccessibilityService {
         stage=0;window=-1;draft="";target="";out.clear();previous.clear();loaded=false;
     }
     boolean active(){
-        return settings!=null&&settings.getBoolean("enabled",false)&&generation==settings.getLong("epoch",-1);
+        return settings!=null&&!settings.getBoolean("background",false)&&settings.getBoolean("enabled",false)&&generation==settings.getLong("epoch",-1);
     }
     boolean live(){return active()&&settings.getBoolean("live",false);}
     void status(String s){
@@ -67,7 +67,7 @@ public class RoomService extends AccessibilityService {
         });
     }
     public void onAccessibilityEvent(AccessibilityEvent event){
-        if(settings==null||!settings.getBoolean("enabled",false))return;
+        if(settings==null||settings.getBoolean("background",false)||!settings.getBoolean("enabled",false))return;
         if(!active() || core==null)init();
         if(event.getEventType()==AccessibilityEvent.TYPE_VIEW_SCROLLED && event.getFromIndex()>=0 &&
            event.getItemCount()>0 && event.getToIndex()>=0 && event.getToIndex()<event.getItemCount()-1){
@@ -301,7 +301,7 @@ public class RoomService extends AccessibilityService {
             status("오픈프로필 또는 유형 미확인 · 유지");
         }
     }
-    int rank(String name){
+    static int rank(String name){
         HttpURLConnection conn=null;
         try{
             String url="https://openbot-69jt.onrender.com/api/level?name="+URLEncoder.encode(name,"UTF-8");
@@ -324,6 +324,11 @@ public class RoomService extends AccessibilityService {
         }
         lookupBusy=true;
         worker.execute(()->{
+            final String answer=resolve(name,rows);
+            handler.post(()->{lookupBusy=false;if(live()&&epoch==generation&&original==session)enqueue(answer);});
+        });
+    }
+    static String resolve(String name,List<Core.Record> rows){
             final String answer;
             if(name.isEmpty()){
                 Map<String,Integer> ranks=new HashMap<>();
@@ -337,7 +342,6 @@ public class RoomService extends AccessibilityService {
             }else{
                 int r=rank(name);answer=name+" · "+(r>0?"#"+r:"순위 미확인");
             }
-            handler.post(()->{lookupBusy=false;if(live()&&epoch==generation&&original==session)enqueue(answer);});
-        });
+            return answer;
     }
 }

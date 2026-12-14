@@ -22,7 +22,7 @@ if [ -z "${KEYSTORE:-}" ]; then
  export KEYSTORE="$O/dev.jks" KEY_PASS="$(openssl rand -hex 24)"
  keytool -genkeypair -alias openbot -keystore "$KEYSTORE" -storepass:env KEY_PASS -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=openbot local build" >/dev/null
 fi
-OUT=../downloads/openbot-3.5.0.apk
+OUT=../downloads/openbot-3.6.0.apk
 "$B/apksigner" sign --ks "$KEYSTORE" --ks-pass env:KEY_PASS --v4-signing-enabled false --out "$OUT" "$O/aligned.apk"
 "$B/apksigner" verify --verbose "$OUT"
 sha256sum "$OUT"
