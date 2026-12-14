@@ -1,0 +1,148 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const {tmpdir} = require('node:os');
+const {join} = require('node:path');
+const {once} = require('node:events');
+const {setTimeout:delay} = require('node:timers/promises');
+const {createEngine} = require('./engine');
+const {createLookup} = require('./forum');
+const {createServer} = require('./index');
+const env = {ADMIN_USER:'admin',ALLOWED_ROOM:'room',WEBHOOK_SECRET:'test',
+  BOT_TOKEN:'local',DB_PATH:':memory:',DASHBOARD_TOKEN:'pass',BANNED_WORDS:'bad'};
+const base = {botGroupKey:'room',timestamp:'2026-06-09T12:34:56.789Z',callbackToken:'cb'};
+const enter = {op:0,t:'CHAT_JOIN',d:{...base,user:{botUserKey:'user'}}};
+let id = 0;
+const msg = (content,botUserKey='admin') => ({op:0,t:'MESSAGE_CREATE',
+  d:{...base,id:++id,botUserKey,content,isChannelChatroom:false}});
+function fixture(t) {
+  const engine = createEngine(env,':memory:',async name=>({A:2,B:1}[name]));
+  t.after(engine.close);
+  engine.handle(enter);
+  return engine.handle;
+}
+
+test('CHAT_JOIN nested identity, duplicate, reentry and bot lifecycle',t=>{
+  const h = fixture(t);
+  assert.equal(h(enter),'');
+  for (const type of ['LEAVE','ENTRANCE']) assert.equal(h({op:0,t:type,d:{...base,botUserKey:'user'}}),'');
+  assert.match(h({...enter,d:{...enter.d,timestamp:'2026-06-09T12:35:00Z'}}),/2번째.*\n환영/);
+  assert.equal(h(msg('!내정보','user')),'#1 · 입장 2회 · 경고 0회');
+});
+test('wrong room and invalid identity ignored',t=>{
+  const h = fixture(t);
+  const m = msg('!차단 1');
+  m.d.botGroupKey='other';
+  assert.equal(h(m),'');
+  assert.equal(h({...enter,d:base}),'');
+  assert.equal(h({...enter,op:1}),'');
+  assert.match(h(msg('!차단목록')),/없음/);
+});
+test('admin guard, warning threshold, duplicate and explicit unblock',t=>{
+  const h = fixture(t);
+  assert.match(h(msg('!차단목록','user')),/관리자/);
+  assert.match(h(msg('!차단 1','user')),/관리자/);
+  const four = msg('!경고4 #1');
+  assert.match(h(four),/4회 · 차단 없음/);
+  assert.equal(h(four),'');
+  assert.match(h(msg('!경고1 1')),/5회 · 차단 등록/);
+  assert.equal(h(msg('!도움말','user')),'');
+  assert.match(h(msg('!경고취소 1')),/4회 · 차단 등록/);
+  assert.match(h(msg('!경고초기화 1')),/0회 · 차단 등록/);
+  assert.match(h(msg('!차단해제 1')),/차단 없음/);
+  assert.match(h(msg('!경고취소 1')),/0회/);
+});
+test('database survives reopen and blocks known user on reentry',t=>{
+  const dir = fs.mkdtempSync(join(tmpdir(),'openbot-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file = join(dir,'db');
+  const a = createEngine(env,file);
+  a.handle(enter);
+  a.handle(msg('!차단 1'));
+  a.close();
+  const b = createEngine(env,file);
+  t.after(b.close);
+  assert.equal(b.handle(enter),'');
+  assert.match(b.handle({...enter,d:{...enter.d,timestamp:'2026-06-10T12:35:00Z'}}),/차단 대상/);
+});
+test('hardest CRUD and ranking',async t=>{
+  const h = fixture(t);
+  h(msg('!추가 1 A'));
+  h(msg('!추가 2 B'));
+  assert.match(await h(msg('!리더보드')),/#2 — B.*\n#1 — A/);
+  assert.match(h(msg('!수정 1 이름 순위')),/이름 순위/);
+  h(msg('!삭제 1'));
+  assert.doesNotMatch(await h(msg('!리더보드')),/이름/);
+  assert.match(await h(msg('!A순위')),/#2/);
+});
+test('optional moderation only sees delivered messages',t=>{
+  const h = fixture(t);
+  assert.equal(h(msg('bad','user')),'');
+  h(msg('!감지 ON'));
+  assert.match(h(msg('BAD','user')),/금지어/);
+  for (let i=0;i<3;i++) h(msg('ok','user'));
+  assert.match(h(msg('ok','user')),/도배/);
+  h(msg('!감지 OFF'));
+  assert.equal(h(msg('bad','user')),'');
+});
+test('forum format, case-sensitive cache, pending reuse and timeout',async ()=>{
+  let calls=0;
+  const lookup = createLookup(async url=>{
+    calls++;
+    if (!url.pathname.endsWith('A%20B')) throw Error('offline');
+    return Response.json({status:'success',data:{level_name:'A B',level_rank:4,pointercrate_rank:99}});
+  },'https://example.org/{name}?find_by=name');
+  assert.deepEqual(await Promise.all([lookup('A B'),lookup('A B')]),[4,4]);
+  assert.equal(await lookup('A B'),4);
+  assert.equal(calls,1);
+  assert.equal(await lookup('a b'),null);
+});
+async function start(t,request) {
+  const server = createServer(env,request);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  const url = 'http://127.0.0.1:'+server.address().port;
+  const post = (body,secret='test',type='application/json')=>fetch(url+'/kakao/webhook',{
+    method:'POST',headers:{'X-Openbot-Secret':secret,'Content-Type':type},body});
+  return {url,post};
+}
+test('health, dashboard and invalid input',async t=>{
+  const {url,post} = await start(t);
+  assert.equal((await (await fetch(url+'/health')).json()).kakaoConnected,false);
+  assert.equal((await fetch(url+'/dashboard')).status,401);
+  const html = await (await fetch(url+'/dashboard',{headers:{Authorization:'Basic '+Buffer.from('admin:pass').toString('base64')}})).text();
+  new Function(html.split('<script>')[1].split('</script>')[0]);
+  assert.equal((await post('{}','wrong')).status,403);
+  assert.equal((await post('{}','test','text/plain')).status,415);
+  for (const body of ['{','null','[]','{}']) assert.equal((await post(body)).status,400);
+  assert.equal((await post('x'.repeat(65537))).status,413);
+});
+test('HTTP 204 precedes callback completion, Long IDs and token omission',async t=>{
+  const calls = [];
+  let release;
+  const wait = new Promise(resolve=>{release=resolve});
+  const {url,post} = await start(t,async (dest,options)=>{
+    calls.push({dest,...options});
+    await wait;
+    return new Response(null,{status:204});
+  });
+  const event = msg('!도움말');
+  for (const suffix of ['0','1','1']) {
+    event.d.id='55818582263021577'+suffix;
+    const res = await post(JSON.stringify(event).replace(/"(\d{18})"/,'$1'));
+    assert.equal(res.status,204);
+    assert.equal(await res.text(),'');
+  }
+  await post(JSON.stringify({...enter,d:{...enter.d,callbackToken:undefined}}));
+  await delay(30);
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].dest,'https://kapi.kakao.com/v1/bot/callback');
+  assert.equal(calls[0].headers.Authorization,'KakaoAK local');
+  assert.equal(calls[0].headers['X-Bot-Callback-Token'],'cb');
+  assert.match(JSON.parse(calls[0].body).skillResponse.template.outputs[0].simpleText.text,/리더보드/);
+  release();
+  await delay(10);
+  assert.equal((await (await fetch(url+'/health')).json()).kakaoConnected,true);
+});

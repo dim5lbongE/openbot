@@ -1,11 +1,13 @@
-
 {
     "name": "openbot",
-    "version": "1.0.0",
+    "version": "3.1.0",
     "description": "KakaoTalk OpenChat Management Bot",
     "main": "index.js",
     "scripts": {
-        "start": "node index.js"
+        "start": "node index.js",
+        "test": "node --test"
     },
-    "dependencies": {}
+    "engines": {
+        "node": ">=24.0.0 <25"
+    }
 }

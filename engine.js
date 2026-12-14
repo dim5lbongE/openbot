@@ -1,0 +1,164 @@
+'use strict';
+
+const {DatabaseSync} = require('node:sqlite');
+const {createHash} = require('node:crypto');
+const {createLookup} = require('./forum');
+
+const kst = new Intl.DateTimeFormat('ko-KR', {
+  timeZone:'Asia/Seoul', dateStyle:'long', timeStyle:'medium'
+});
+const help = [
+  '!내정보 · !맵이름순위 · !리더보드 [페이지]',
+  '관리자 전용 (번호는 입장 안내 또는 !내정보에서 확인)',
+  '!추가 번호 맵 · !수정 번호 맵 · !삭제 번호',
+  '!경고1~5 번호 · !경고확인 번호 · !경고취소 번호 · !경고초기화 번호',
+  '!차단 번호 · !차단해제 번호 · !차단목록 [페이지]',
+  '!감지 ON/OFF'
+].join('\n');
+
+function createEngine(env, filename, lookup = createLookup()) {
+  const db = new DatabaseSync(filename);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS members (
+      id INTEGER PRIMARY KEY, room TEXT, uid TEXT, joins INTEGER DEFAULT 0,
+      warnings INTEGER DEFAULT 0, blocked INTEGER DEFAULT 0, hardest TEXT,
+      UNIQUE(room,uid)
+    );
+    CREATE TABLE IF NOT EXISTS seen (hash TEXT PRIMARY KEY, received INTEGER);
+    CREATE INDEX IF NOT EXISTS seen_time ON seen(received);
+    CREATE TABLE IF NOT EXISTS settings(room TEXT PRIMARY KEY, detect INTEGER);
+  `);
+  const words = (env.BANNED_WORDS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+  const recent = new Map();
+  const room = env.ALLOWED_ROOM;
+  const get = (sql,...args) => db.prepare(sql).get(...args);
+  const run = (sql,...args) => db.prepare(sql).run(...args);
+
+  function handle(event) {
+    const {op,t,d} = event;
+    if (op !== 0 || !room || d?.botGroupKey !== room) return '';
+    if (!['CHAT_JOIN','MESSAGE_CREATE'].includes(t)) return '';
+    const join = t === 'CHAT_JOIN';
+    const uid = join ? d.user?.botUserKey : d.botUserKey;
+    const time = Date.parse(d.timestamp);
+    if (typeof uid !== 'string' || !uid || !Number.isFinite(time)) return '';
+    if (!join && (typeof d.content !== 'string' || !/^\d+$/.test(String(d.id)) ||
+        !['number','string'].includes(typeof d.id))) return '';
+    const hash = createHash('sha256').update(JSON.stringify([room,t,uid,join ? time : String(d.id)])).digest('hex');
+    const now = Date.now();
+    db.exec('BEGIN IMMEDIATE');
+    let result;
+    try {
+      run('DELETE FROM seen WHERE received < ?',now - 86400000);
+      if (run('INSERT OR IGNORE INTO seen VALUES (?,?)',hash,now).changes) {
+        run('INSERT OR IGNORE INTO members(room,uid) VALUES (?,?)',room,uid);
+        const actor = get('SELECT * FROM members WHERE room=? AND uid=?',room,uid);
+        if (join) {
+          run('UPDATE members SET joins=joins+1 WHERE id=?',actor.id);
+          result = '#' + actor.id + ' 님, ' + kst.format(time) + ' · ' + (actor.joins+1) + '번째 입장입니다.' +
+            (actor.blocked ? '\n차단 대상 재입장 · 방장 확인 필요' : '\n환영합니다!');
+        } else {
+          result = command(actor,d.content.trim());
+        }
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    // Network I/O starts only after the transaction is complete.
+    return typeof result === 'function' ? result() : result || '';
+  }
+
+  function command(actor,c) {
+    const admin = actor.uid === env.ADMIN_USER;
+    if (!admin && actor.blocked) return '';
+    if (!admin && get('SELECT detect FROM settings WHERE room=?',room)?.detect) {
+      const now = Date.now();
+      const times = (recent.get(actor.id) || []).filter(x => now-x < 5000);
+      times.push(now);
+      recent.set(actor.id,times.slice(-5));
+      if (times.length === 5) return '도배 의심 · #' + actor.id + ' 님, 잠시 쉬어 주세요.';
+      if (times.length > 5) return '';
+      if (words.some(w => c.toLowerCase().includes(w))) return '금지어 감지 · #' + actor.id + ' 님, 주의해 주세요.';
+    }
+    if (c === '!도움말') return help;
+    if (c === '!내정보') return '#' + actor.id + ' · 입장 ' + actor.joins + '회 · 경고 ' + actor.warnings + '회';
+    const [op,target,...args] = c.split(/\s+/);
+    if (op === '!리더보드') return () => board(target);
+    if (!/^!(추가|수정|삭제|경고[1-5]|경고취소|경고초기화|경고확인|차단|차단해제|차단목록|감지)$/.test(op)) {
+      if (!/^!.+순위$/u.test(c)) return '';
+      const name = c.slice(1,-2).trim();
+      if (!name || name.length > 100) return '맵 이름을 1~100자로 입력하세요.';
+      return async () => {
+        const rank = await lookup(name);
+        return name + ' · ' + (rank ? '#' + rank : '순위 미확인 (대소문자 또는 API 상태 확인)');
+      };
+    }
+    if (!admin) return '관리자 전용 명령어입니다.';
+    if (op === '!감지') {
+      if (!['ON','OFF'].includes(target)) return '!감지 ON 또는 !감지 OFF';
+      run('INSERT OR REPLACE INTO settings VALUES (?,?)',room,Number(target === 'ON'));
+      recent.clear();
+      return '도배·금지어 감지 ' + target;
+    }
+    if (op === '!차단목록') {
+      const page = pageNumber(target);
+      const ids = db.prepare('SELECT id FROM members WHERE room=? AND blocked=1 ORDER BY id LIMIT 51 OFFSET ?')
+        .all(room,(page-1)*50);
+      return '차단목록 ' + page + '쪽\n' + (ids.slice(0,50).map(m=>'#'+m.id).join(' ') || '없음') +
+        (ids.length > 50 ? '\n!차단목록 ' + (page+1) : '');
+    }
+    const m = target && (/^#?\d+$/.test(target)
+      ? get('SELECT * FROM members WHERE room=? AND id=?',room,target.replace('#',''))
+      : get('SELECT * FROM members WHERE room=? AND uid=?',room,target));
+    if (!m) return '기록된 사용자 번호를 입력하세요.';
+    if (op === '!추가' || op === '!수정') {
+      const name = args.join(' ');
+      if (!name || name.length > 100 || /[{}]/.test(name)) return '유효한 맵 이름을 1~100자로 입력하세요.';
+      if (op === '!추가' && m.hardest) return '이미 등록되어 있습니다. !수정을 사용하세요.';
+      if (op === '!수정' && !m.hardest) return '먼저 !추가를 사용하세요.';
+      m.hardest = name;
+    } else if (args.length) return '사용법은 !도움말을 확인하세요.';
+    if (op === '!삭제') m.hardest = null;
+    if (op === '!차단') m.blocked = 1;
+    if (op === '!차단해제') m.blocked = 0;
+    if (/^!경고[1-5]$/.test(op)) {
+      m.warnings += Number(op.slice(-1));
+      if (m.warnings >= 5) m.blocked = 1;
+    }
+    if (op === '!경고취소') m.warnings = Math.max(0,m.warnings-1);
+    if (op === '!경고초기화') m.warnings = 0;
+    run('UPDATE members SET warnings=?,blocked=?,hardest=? WHERE id=?',m.warnings,m.blocked,m.hardest,m.id);
+    return '#' + m.id + ' · 경고 ' + m.warnings + '회 · ' + (m.blocked ? '차단 등록 (강퇴는 방장 수동 처리)' : '차단 없음') +
+      (m.hardest ? ' · ' + m.hardest : '');
+  }
+
+  function pageNumber(value) {
+    return /^[1-9]\d{0,5}$/.test(value) ? Number(value) : 1;
+  }
+
+  async function board(value) {
+    const page = pageNumber(value);
+    const rows = db.prepare('SELECT id,hardest FROM members WHERE room=? AND hardest IS NOT NULL ORDER BY id').all(room);
+    const names = [...new Set(rows.map(r=>r.hardest))];
+    const ranks = new Map();
+    const deadline = Date.now()+20000;
+    async function worker() {
+      while (names.length && Date.now() < deadline) {
+        const name = names.pop();
+        ranks.set(name,await lookup(name));
+      }
+    }
+    await Promise.all(Array.from({length:4},worker));
+    const score = row => ranks.get(row.hardest) ?? Infinity;
+    rows.sort((a,b)=>score(a)-score(b) || a.id-b.id);
+    const offset = (page-1)*7;
+    const lines = rows.slice(offset,offset+7).map(r=>'#'+r.id+' — '+r.hardest+' ('+
+      (ranks.get(r.hardest) ? '포럼 #'+ranks.get(r.hardest) : '미확인')+')');
+    return '[ HARDEST LEADERBOARD ] '+page+'쪽\n'+(lines.join('\n') || '등록 없음')+
+      (rows.length > offset+7 ? '\n!리더보드 '+(page+1) : '');
+  }
+  return {handle, close:()=>db.close()};
+}
+module.exports = {createEngine};

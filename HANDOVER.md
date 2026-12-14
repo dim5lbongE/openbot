@@ -6,3 +6,10 @@
 - 카카오 명세상 CHAT_JOIN은 d.user.botUserKey, ENTRANCE와 LEAVE는 봇 자체 이벤트. 기존 코드로는 실제 사용자 입장을 누락하고 사용자 퇴장을 판별할 수 없음. 일반 사용자 퇴장·기본 프로필·강퇴 API 근거 없음. 자동 제재를 추측으로 실행하지 않음.
 - 포럼 상세 응답은 data.level_name, data.level_rank. 기존 rank 파서 불일치. 메모리 유실·중복 처리·키 노출·입력 오류도 수정 대상.
 - 참고 [웹훅](https://developers.kakao.com/docs/ko/bot/webhook) · [이벤트](https://developers.kakao.com/docs/ko/bot/gateway) · [콜백](https://developers.kakao.com/docs/ko/bot/rest-api) · [한국포럼](https://gmdkoreaforum.com/api-docs)
+
+## 3.1.0 배포 요청
+- 사용자 확인으로 Render https://openbot-69jt.onrender.com 연결. 변경 전 /health HTTP 200, v3.0, kakaoConnected=false. GitHub 기록과 운영 서버 상태를 구분함.
+- Node 24 내장 SQLite, 24시간 이벤트 중복 방지, Long ID 원문 보존, 64 KiB 제한, 방·관리자 검사, 콜백 전 204 응답, 원본 키 대신 사용자 번호 표시. 차단목록은 관리자 전용으로 변경. 경고 취소·초기화 후에도 !차단해제로 명시 해제.
+- !감지 기본 OFF. 전달된 메시지만 검사하며 임시 기준 5초 5건, 금지어는 BANNED_WORDS. 전체 채팅 감시, 자동 강퇴, 기본 프로필 판별, 30초 퇴장 판정 미지원. 이미 나간 사용자는 저장된 번호로 수동 차단 가능.
+- GMD 한국포럼 목록과 상세 조회 성공. GRIEF 이름 조회 및 코드 실행 결과 #1 (검사 당시). 5분 캐시, 동시 요청 병합. 브라우저 입장 테스트는 실데이터와 분리.
+- Node 24.24.0 자동 테스트 9/9 통과. HTTP 및 DB 재열기 포함. 카카오 콜백은 모의 검증. 제휴 승인과 운영 키, 영구 디스크 미확인. 설정과 명령은 README.md 참고.
