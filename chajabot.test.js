@@ -1,49 +1,39 @@
 const vm=require('node:vm'), fs=require('node:fs'), test=require('node:test'), assert=require('node:assert/strict');
 function setup(){
-  const data=new Map();
-  const db={getString:(k,d)=>data.get(k)||d,edit:()=>({putString:(k,v)=>({apply:()=>data.set(k,v)})}),
-    getAll:()=>({entrySet:()=>({iterator:()=>{
-      const items=[...data].map(([k,v])=>({getKey:()=>k,getValue:()=>v}));
-      return {hasNext:()=>items.length,next:()=>items.shift()};
-    }})})};
-  const ctx={java:{util:{concurrent:{locks:{ReentrantLock:class{lock(){} unlock(){}}}}}},
-    Api:{getContext:()=>({getSharedPreferences:()=>db})}};
+  const calls=[], ctx={};
   vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
-  function send(msg,user='닉',room='방',group=true,pkg='com.kakao.talk',multi=false){
-    let result='';
-    ctx.response(room,msg,user,group,{reply:s=>result=s},null,pkg,multi);
-    return result;
+  ctx.levelRank=name=>{calls.push(name);return ({GRIEF:1,'Tidal Wave':7})[name]};
+  function send(msg,room='방',group=true,pkg='com.kakao.talk',multi=false){
+    let replies=[];
+    ctx.response(room,msg,'닉',group,{reply:s=>replies.push(s)},null,pkg,multi);
+    assert.ok(replies.length<=1);
+    return replies[0];
   }
-  return {ctx,send,data};
+  return {send,ctx,calls};
 }
-test('채자봇 범위와 자기 응답 제외',()=>{
-  const {ctx,send,data}=setup();
-  assert.equal(send('!핑'),'');
+test('지정한 카카오톡 단체방에서만 조회',()=>{
+  const {send,ctx,calls}=setup();
+  assert.equal(send('!GRIEF순위'),undefined);
   ctx.ROOM='방';
-  for(const args of [['!핑','닉','다른방'],['!핑','닉','방',false],['!핑','닉','방',true,'other'],['!핑','닉','방',true,'com.kakao.talk',true],['[openbot] 퐁']])assert.equal(send(...args),'');
-  assert.equal(data.size,0);
-  assert.equal(send('!핑'),'[openbot] 퐁');
+  for(const args of [['다른방'],['방',false],['방',true,'other'],['방',true,'com.kakao.talk',true]])
+    assert.equal(send('!GRIEF순위',...args),undefined);
+  assert.deepEqual(calls,[]);
 });
-test('환영, 경고, 차단과 닉네임 분리',()=>{
-  const {ctx,send}=setup();ctx.ROOM='방';
-  assert.match(send('안녕'),/환영/);
-  assert.equal(send('안녕'),'');
-  for(let i=1;i<=5;i++)assert.ok(send('금지어').includes(i+'/5'));
-  assert.equal(send('!핑'),'');
-  assert.match(send('!규칙','다른닉'),/도배/);
-  for(let i=0;i<3;i++) send('일반','다른닉');
-  assert.match(send('일반','다른닉'),/도배 경고 1/);
-});
-test('두 순위 문법, 하디 등록과 삭제, 장애 응답',()=>{
-  const {ctx,send}=setup();ctx.ROOM='방';
-  ctx.levelRank=n=>({GRIEF:1,'Tidal Wave':7})[n];
+test('일반 대화, 입장 문구, 도배 및 이전 명령 무응답',()=>{
+  const {send,ctx,calls}=setup();ctx.ROOM='방';
+  for(const t of ['안녕','닉님이 들어왔습니다.','!핑','!공지','!규칙','!도움말','!내정보','!하디 GRIEF','!하디삭제','!리더보드','[openbot] GRIEF · #1',...Array(10).fill('금지어')])
+    assert.equal(send(t),undefined);
+  assert.deepEqual(calls,[]);
   assert.match(send('!GRIEF순위'),/#1/);
+});
+test('순위 두 문법, 잘못된 입력, 미등록과 연결 오류',()=>{
+  const {send,ctx,calls}=setup();ctx.ROOM='방';
+  assert.match(send('!순위'),/예/);
+  assert.match(send('!순위 ../'),/확인/);
   assert.match(send('!순위 Tidal Wave'),/#7/);
-  assert.match(send('!하디 GRIEF'),/등록/);
-  assert.match(send('!리더보드'),/닉 · GRIEF #1/);
-  ctx.historyByUser={};
-  send('!하디삭제');
-  assert.match(send('!리더보드'),/등록 없음/);
+  assert.match(send('!GRIEF순위'),/#1/);
+  assert.match(send('!unknown순위'),/미확인/);
+  assert.deepEqual(calls,['Tidal Wave','GRIEF','unknown']);
   ctx.levelRank=()=>{throw Error()};
   assert.match(send('!GRIEF순위'),/연결 실패/);
 });
