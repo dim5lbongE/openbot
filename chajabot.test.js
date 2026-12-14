@@ -2,7 +2,7 @@ const vm=require('node:vm'), fs=require('node:fs'), test=require('node:test'), a
 function setup(){
   const calls=[], ctx={};
   vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
-  ctx.levelRank=name=>{calls.push(name);return ({GRIEF:1,'Tidal Wave':7})[name]};
+  ctx.levelRank=name=>{calls.push(name);const rank=({GRIEF:1,'Tidal Wave':7})[name];return rank?[{name,rank}]:[]};
   function send(msg,room='방',group=true,pkg='com.kakao.talk',multi=false){
     let replies=[];
     ctx.response(room,msg,'닉',group,{reply:s=>replies.push(s)},null,pkg,multi);
@@ -49,15 +49,15 @@ test('연결 점검은 서버 호출 없이 응답하고 필터 진단에는 개
 });
 test('자바 HTTP 응답 숫자 변환과 느린 요청 제한, 종료 처리',()=>{
   let closed=false,done=false,read,connect,url;
-  const lines=['{"status":"success",','"data":{"level_name":"Tidal Wave","level_rank":7,"pointercrate_rank":3}}'];
+  const lines=['{"status":"success",','"data":[{"level_name":"Tidal Wave","level_rank":7,"pointercrate_rank":3}]}'];
   const con={setConnectTimeout:v=>connect=v,setReadTimeout:v=>read=v,setInstanceFollowRedirects(){},
     getResponseCode:()=>new Number(200),getInputStream(){},disconnect:()=>done=true};
   const ctx={java:{net:{URL:class{constructor(u){url=u}openConnection(){return con}}},io:{InputStreamReader:class{},BufferedReader:class{
     readLine(){return lines.shift()??null} close(){closed=true}
   }}}};
   vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
-  assert.equal(ctx.levelRank('Tidal Wave'),7);
-  assert.equal(url,'https://gmdkoreaforum.com/api/demonlist/levels/Tidal%20Wave?find_by=name');
+  assert.equal(ctx.levelRank('tIDal wave')[0].rank,7);
+  assert.equal(url,'https://gmdkoreaforum.com/api/demonlist/levels?page=1&count=1000');
   assert.ok(closed&&done&&connect>=15000&&read>=25000);
 });
 test('디버그와 다섯 인자 호출 지원',()=>{
@@ -108,4 +108,16 @@ test('요약, 오래된 알림과 인증 필요 동작 차단',()=>{
  f=>f.n.actions=[]]){
    const f=notification();change(f);f.post();assert.deepEqual(f.sent,[]);assert.deepEqual(f.calls,[]);
  }
+});
+test('대소문자 무시, 같은 이름과 다른 표기 모두 순위순, 포럼 ID 중복 제거',()=>{
+ const ctx={};vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
+ const row=(level_id,level_name,level_rank,nickname)=>({level_id,level_name,level_rank,publisher:{nickname}});
+ const a=row(1,'NETWORK',127,'Agat3'),b=row(2,'network',356,'VanDerVals'),calls=[];
+ ctx.fetchLevels=p=>{calls.push(p);return p===1?Array(1000).fill(b):[b,a,row(3,'NETWORK',400,'Other'),row(4,'Network II',3,'Extra')]};
+ const out=[];
+ for(const t of ['!NeTwOrK순위','!순위 NETWORK','!network순위'])ctx.response('디버그',t,'닉',false,{reply:s=>out.push(s)});
+ assert.equal(out.length,3);
+ for(const s of out)assert.equal(s,'[openbot] NETWORK · #127 · Agat3\nnetwork · #356 · VanDerVals\nNETWORK · #400 · Other');
+ assert.deepEqual(calls,[1,2]);ctx.catalog.until=0;
+ ctx.fetchLevels=p=>[a];assert.equal(ctx.levelRank('network').length,1);
 });

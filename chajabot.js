@@ -1,7 +1,7 @@
 // 채자봇 레거시 API · 모든 카카오톡 방(개인톡 포함)에서 순위 명령에 응답합니다.
 
-function levelRank(name) {
-    var url = "https://gmdkoreaforum.com/api/demonlist/levels/" + encodeURIComponent(name) + "?find_by=name";
+function fetchLevels(page) {
+    var url = "https://gmdkoreaforum.com/api/demonlist/levels?page=" + page + "&count=1000";
     var con = new java.net.URL(url).openConnection();
     var reader;
     try {
@@ -9,25 +9,60 @@ function levelRank(name) {
         con.setReadTimeout(25000);
         con.setInstanceFollowRedirects(false);
         var code = Number(con.getResponseCode());
-        if (code === 404) return null;
         if (code !== 200) throw Error("HTTP " + code);
         reader = new java.io.BufferedReader(new java.io.InputStreamReader(con.getInputStream(), "UTF-8"));
         var body = [], line;
         while ((line = reader.readLine()) != null) body.push(String(line));
         var result = JSON.parse(body.join("\n"));
-        if (result.status !== "success" || !result.data) throw Error("API");
-        if (result.data.level_name !== name) return null;
-        var rank = Number(result.data.level_rank);
-        return typeof rank === "number" && rank > 0 && rank % 1 === 0 ? rank : null;
+        if (result.status !== "success" || !Array.isArray(result.data)) throw Error("API");
+        return result.data;
     } finally {
         try { if (reader) reader.close(); } finally { con.disconnect(); }
     }
 }
 
+// The forum's single-level endpoint is case-sensitive and can omit namesakes.
+var catalog = null;
+function levelRank(name) {
+    if (!catalog || Date.now() >= catalog.until) {
+        var index = {}, seen = {}, page = 1, rows, added;
+        do {
+            rows = fetchLevels(page++);
+            added = 0;
+            for (var i=0; i<rows.length; i++) {
+                var row=rows[i], title=clean(row.level_name), rank=Number(row.level_rank);
+                if (!title || !(rank>0 && rank%1===0)) continue;
+                var id = "id:"+(row.level_id || "rank:"+rank);
+                if (seen[id]) continue;
+                seen[id]=true;
+                added++;
+                var key="map:"+title.toLowerCase();
+                if (!index[key]) index[key]=[];
+                index[key].push({name:title,rank:rank,id:row.level_id,
+                    publisher:clean(row.publisher && row.publisher.nickname)});
+            }
+            if (!added && rows.length===1000) throw Error("Repeated page");
+        } while (rows.length===1000);
+        catalog={index:index,until:Date.now()+60000};
+    }
+    return (catalog.index["map:"+name.toLowerCase()] || []).slice().sort(function(a,b){return a.rank-b.rank;});
+}
+
+function formatLevels(name, matches) {
+    if (!matches.length) return name+" · 순위 미확인";
+    var lines=[];
+    for (var i=0;i<matches.length;i++) {
+        var m=matches[i], line=m.name+" · #"+m.rank;
+        if (matches.length>1) line+=" · "+(m.publisher || "포럼 ID "+m.id);
+        lines.push(line);
+    }
+    return lines.join("\n");
+}
+
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한국포럼 직결 v5 · 방 제한 없음 로드 완료");
+diag("한국포럼 직결 v6 · 방 제한 없음 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -149,9 +184,9 @@ function rankReply(text, match, replier) {
     }
     var result;
     try {
-        var rank = levelRank(name);
-        diag(rank ? "조회 성공" : "순위 미확인");
-        result = name+" · "+(rank ? "#"+rank : "순위 미확인");
+        var matches = levelRank(name);
+        diag(matches.length ? "조회 성공" : "순위 미확인");
+        result = formatLevels(name,matches);
     } catch (err) {
         var error = String(err);
         diag(/timeout|timed out/i.test(error) ? "조회 시간 초과" : "한국포럼 요청 오류");
