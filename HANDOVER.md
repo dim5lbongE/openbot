@@ -13,3 +13,9 @@
 - !감지 기본 OFF. 전달된 메시지만 검사하며 임시 기준 5초 5건, 금지어는 BANNED_WORDS. 전체 채팅 감시, 자동 강퇴, 기본 프로필 판별, 30초 퇴장 판정 미지원. 이미 나간 사용자는 저장된 번호로 수동 차단 가능.
 - GMD 한국포럼 목록과 상세 조회 성공. GRIEF 이름 조회 및 코드 실행 결과 #1 (검사 당시). 5분 캐시, 동시 요청 병합. 브라우저 입장 테스트는 실데이터와 분리.
 - Node 24.24.0 자동 테스트 9/9 통과. HTTP 및 DB 재열기 포함. 카카오 콜백은 모의 검증. 제휴 승인과 운영 키, 영구 디스크 미확인. 설정과 명령은 README.md 참고.
+
+## 운영 확인 및 후속 수정
+- Render /health에서 v3.1.0, revision f94fe804, online 확인. 인증 없는 /dashboard 401, /kakao/webhook POST 403 확인. GitHub main 자동 배포 작동.
+- kakaoConfigured=false, kakaoConnected=false. WEBHOOK_SECRET, BOT_TOKEN, ALLOWED_ROOM 중 하나 이상 미설정. 관리자 권한에는 ADMIN_USER도 필요. 비밀값은 Render 환경 설정에서만 관리. 카카오 제휴·웹훅 설정 후 실제 방에서 !내정보, !GRIEF순위, 사용자 입장 확인 필요. 현재 실제 메시지 전달·강퇴 검증 없음.
+- 추가 점검에서 분리한 대시보드의 줄바꿈을 복원하고 모의 DOM으로 재입장·초기화 테스트 추가. 총 10/10 통과. 실제 브라우저 화면 검증은 로컬 Chromium 실행 파일 부재로 생략.
+- 후속 배포 확인 기준은 /health의 revision과 main SHA 앞 8자 일치. 다음 작업 시 이 파일에 날짜·결정·테스트·실배포 결과를 추가.

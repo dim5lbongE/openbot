@@ -146,3 +146,23 @@ test('HTTP 204 precedes callback completion, Long IDs and token omission',async 
   await delay(10);
   assert.equal((await (await fetch(url+'/health')).json()).kakaoConnected,true);
 });
+
+test('dashboard simulated joins, line breaks, reload and reset',()=>{
+  const html = require('node:fs').readFileSync(join(__dirname,'dashboard.html'),'utf8');
+  const script = html.split('<script>')[1].split('</script>')[0];
+  const storage = new Map();
+  const localStorage = {getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  function load() {
+    const fields = {name:{value:'테스트'},type:{value:'basic'},join:{},clear:{},log:{},out:{}};
+    require('node:vm').runInNewContext(script,{localStorage,document:{getElementById:id=>fields[id]}});
+    return fields;
+  }
+  const a = load();
+  a.join.onclick();
+  assert.equal(a.out.textContent.split('\n').length,3);
+  const b = load();
+  b.join.onclick();
+  assert.match(b.out.textContent,/2번째/);
+  b.clear.onclick();
+  assert.equal(load().log.textContent,'');
+});
