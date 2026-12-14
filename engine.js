@@ -13,7 +13,7 @@ const help = [
   '!추가 번호 맵 · !수정 번호 맵 · !삭제 번호',
   '!경고1~5 번호 · !경고확인 번호 · !경고취소 번호 · !경고초기화 번호',
   '!차단 번호 · !차단해제 번호 · !차단목록 [페이지]',
-  '!감지 ON/OFF'
+  '!감지 ON/OFF · !퇴장확인 번호 경과초 · !기본프로필 번호'
 ].join('\n');
 
 function createEngine(env, filename, lookup = createLookup()) {
@@ -86,7 +86,7 @@ function createEngine(env, filename, lookup = createLookup()) {
     if (c === '!내정보') return '#' + actor.id + ' · 입장 ' + actor.joins + '회 · 경고 ' + actor.warnings + '회';
     const [op,target,...args] = c.split(/\s+/);
     if (op === '!리더보드') return () => board(target);
-    if (!/^!(추가|수정|삭제|경고[1-5]|경고취소|경고초기화|경고확인|차단|차단해제|차단목록|감지)$/.test(op)) {
+    if (!/^!(추가|수정|삭제|경고[1-5]|경고취소|경고초기화|경고확인|차단|차단해제|차단목록|감지|퇴장확인|기본프로필)$/.test(op)) {
       if (!/^!.+순위$/u.test(c)) return '';
       const name = c.slice(1,-2).trim();
       if (!name || name.length > 100) return '맵 이름을 1~100자로 입력하세요.';
@@ -113,7 +113,15 @@ function createEngine(env, filename, lookup = createLookup()) {
       ? get('SELECT * FROM members WHERE room=? AND id=?',room,target.replace('#',''))
       : get('SELECT * FROM members WHERE room=? AND uid=?',room,target));
     if (!m) return '기록된 사용자 번호를 입력하세요.';
-    if (op === '!추가' || op === '!수정') {
+    if (op === '!기본프로필' && !args.length) {
+      return '#' + m.id + ' 님, 오픈프로필로 변경해 주세요. (관리자 확인)';
+    }
+    if (op === '!퇴장확인') {
+      if (args.length !== 1 || !/^\d{1,7}$/.test(args[0])) return '!퇴장확인 번호 경과초';
+      if (!m.joins) return '입장 기록이 없습니다.';
+      if (Number(args[0]) > 30) return '30초 초과 · 기존 상태 유지';
+      m.blocked = 1;
+    } else if (op === '!추가' || op === '!수정') {
       const name = args.join(' ');
       if (!name || name.length > 100 || /[{}]/.test(name)) return '유효한 맵 이름을 1~100자로 입력하세요.';
       if (op === '!추가' && m.hardest) return '이미 등록되어 있습니다. !수정을 사용하세요.';

@@ -166,3 +166,33 @@ test('dashboard simulated joins, line breaks, reload and reset',()=>{
   b.clear.onclick();
   assert.equal(load().log.textContent,'');
 });
+
+test('manual departure boundary and profile notice require admin',t=>{
+  const h=fixture(t);
+  assert.match(h(msg('!퇴장확인 1 30','user')),/관리자/);
+  assert.match(h(msg('!기본프로필 1','user')),/관리자/);
+  assert.match(h(msg('!기본프로필 1')),/변경해/);
+  assert.match(h(msg('!퇴장확인 1 -1')),/경과초/);
+  assert.match(h(msg('!퇴장확인 1 31')),/초과/);
+  assert.match(h(msg('!차단목록')),/없음/);
+  assert.match(h(msg('!퇴장확인 1 30')),/차단 등록/);
+});
+test('public sandbox is isolated and never sends Kakao callbacks',async t=>{
+  let calls=0;
+  const {url}=await start(t,async ()=>{calls++});
+  const html=await (await fetch(url+'/test')).text();
+  new Function(html.split('<script>')[1].split('</script>')[0]);
+  const post=async(action,session,content,role='host')=>(await fetch(url+'/test/event',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,session,content,role})
+  })).json();
+  const a=(await post('reset')).session,b=(await post('reset')).session;
+  assert.notEqual(a,b);
+  for(const key of [a,b]) assert.match((await post('join',key)).reply,/1번째/);
+  assert.match((await post('chat',a,'!경고5 1')).reply,/차단 등록/);
+  assert.match((await post('join',a)).reply,/차단 대상/);
+  assert.match((await post('chat',b,'!차단목록')).reply,/없음/);
+  assert.match((await post('chat',b,'!차단 1','guest')).reply,/관리자/);
+  await post('reset',a);
+  assert.match((await post('chat',a,'!내정보')).reply,/초기화/);
+  assert.equal(calls,0);
+});

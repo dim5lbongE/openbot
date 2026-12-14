@@ -7,6 +7,7 @@ const {timingSafeEqual} = require('node:crypto');
 const {createEngine} = require('./engine');
 const {version} = require('./package.json');
 const page = fs.readFileSync(path.join(__dirname,'dashboard.html'));
+const sandboxPage = fs.readFileSync(path.join(__dirname,'test.html'));
 const callback = 'https://kapi.kakao.com/v1/bot/callback';
 
 function equal(a,b) {
@@ -19,6 +20,7 @@ function createServer(env=process.env, request=fetch, lookup) {
   const filename = env.DB_PATH || path.join(__dirname,'data','openbot.sqlite');
   fs.mkdirSync(path.dirname(filename),{recursive:true});
   const engine = createEngine(env,filename,lookup);
+  const sandbox = require('./sandbox').createSandbox();
   const configured = Boolean(env.BOT_TOKEN && env.ALLOWED_ROOM && env.WEBHOOK_SECRET);
   let lastCallback = 0;
 
@@ -42,6 +44,9 @@ function createServer(env=process.env, request=fetch, lookup) {
     res.setHeader('X-Content-Type-Options','nosniff');
     const end = (status,body='') => {res.statusCode=status; res.end(body)};
     const route = req.url.split('?')[0];
+    if (route === '/test/event') {
+      return sandbox.handle(req,res).catch(()=>{if (!res.headersSent) end(500)});
+    }
     if (route === '/kakao/webhook') {
       if (req.method !== 'POST') return end(405);
       if (!equal(req.headers['x-openbot-secret'],env.WEBHOOK_SECRET)) return end(403);
@@ -75,7 +80,12 @@ function createServer(env=process.env, request=fetch, lookup) {
       return end(200,JSON.stringify({bot:'openbot v'+version,status:'online',version,
         revision:env.RENDER_GIT_COMMIT?.slice(0,8),kakaoConfigured:configured,
         kakaoConnected:configured && Date.now()-lastCallback < 300000,
-        uptime:Math.floor(process.uptime()),dashboard:'/dashboard'}));
+        uptime:Math.floor(process.uptime()),dashboard:'/dashboard',test:'/test'}));
+    }
+    if (route === '/test') {
+      res.setHeader('Content-Type','text/html; charset=utf-8');
+      res.setHeader('X-Frame-Options','DENY');
+      return end(200,sandboxPage);
     }
     if (route === '/dashboard') {
       if (!env.DASHBOARD_TOKEN || !equal(req.headers.authorization,
@@ -90,6 +100,7 @@ function createServer(env=process.env, request=fetch, lookup) {
     end(404);
   });
   server.once('close',engine.close);
+  server.once('close',sandbox.close);
   return server;
 }
 
