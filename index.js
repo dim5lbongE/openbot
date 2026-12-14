@@ -20,11 +20,13 @@ function equal(a,b) {
 function createServer(env=process.env, request=fetch, lookup) {
   const filename = env.DB_PATH || path.join(__dirname,'data','openbot.sqlite');
   fs.mkdirSync(path.dirname(filename),{recursive:true});
-  const engine = createEngine(env,filename,lookup);
+  const engine = createEngine({...env,rankOnly:true},filename,lookup);
   const android = require('./android-api').androidAPI(lookup);
   const sandbox = require('./sandbox').createSandbox();
   const setup = require('./setup').createSetup(env);
   const configured = Boolean(env.BOT_TOKEN && env.ALLOWED_ROOM && env.WEBHOOK_SECRET);
+  const worker={status:"disabled"};
+  const stopWorker=require("./worker").start(env,worker);
   let lastCallback = 0;
 
   async function dispatch(event) {
@@ -87,7 +89,7 @@ function createServer(env=process.env, request=fetch, lookup) {
       return end(200,JSON.stringify({bot:'openbot v'+version,status:'online',version,
         revision:env.RENDER_GIT_COMMIT?.slice(0,8),kakaoConfigured:configured,
         kakaoConnected:configured && Date.now()-lastCallback < 300000,
-        uptime:Math.floor(process.uptime()),dashboard:'/dashboard',test:'/test'}));
+        openchatWorker:worker.status,uptime:Math.floor(process.uptime()),dashboard:'/dashboard',test:'/test'}));
     }
     if (route === '/test') {
       res.setHeader('Content-Type','text/html; charset=utf-8');
@@ -111,6 +113,7 @@ function createServer(env=process.env, request=fetch, lookup) {
     }
     end(404);
   });
+  server.once("close",stopWorker);
   server.once('close',engine.close);
   server.once('close',sandbox.close);
   return server;

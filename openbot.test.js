@@ -100,7 +100,7 @@ test('forum format, case-sensitive cache, pending reuse and timeout',async ()=>{
   assert.equal(await lookup('a b'),null);
 });
 async function start(t,request) {
-  const server = createServer(env,request);
+  const server = createServer(env,request,async()=>1);
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   t.after(()=>server.close());
@@ -129,20 +129,22 @@ test('HTTP 204 precedes callback completion, Long IDs and token omission',async 
     await wait;
     return new Response(null,{status:204});
   });
-  const event = msg('!도움말');
+  const event = msg('!GRIEF순위');
   for (const suffix of ['0','1','1']) {
     event.d.id='55818582263021577'+suffix;
     const res = await post(JSON.stringify(event).replace(/"(\d{18})"/,'$1'));
     assert.equal(res.status,204);
     assert.equal(await res.text(),'');
   }
-  await post(JSON.stringify({...enter,d:{...enter.d,callbackToken:undefined}}));
+  await post(JSON.stringify(enter));
+  await post(JSON.stringify(msg("!도움말")));
+  await post(JSON.stringify({...msg("!GRIEF순위"),d:{...msg("!GRIEF순위").d,callbackToken:undefined}}));
   await delay(30);
   assert.equal(calls.length,2);
   assert.equal(calls[0].dest,'https://kapi.kakao.com/v1/bot/callback');
   assert.equal(calls[0].headers.Authorization,'KakaoAK local');
   assert.equal(calls[0].headers['X-Bot-Callback-Token'],'cb');
-  assert.match(JSON.parse(calls[0].body).skillResponse.template.outputs[0].simpleText.text,/리더보드/);
+  assert.match(JSON.parse(calls[0].body).skillResponse.template.outputs[0].simpleText.text,/GRIEF · #1/);
   release();
   await delay(10);
   assert.equal((await (await fetch(url+'/health')).json()).kakaoConnected,true);

@@ -58,6 +58,7 @@ function createEngine(env, filename, lookup = createLookup(), displayName = ()=>
     if (typeof uid !== 'string' || !uid || !Number.isFinite(time)) return '';
     if (!join && (typeof d.content !== 'string' || !/^\d+$/.test(String(d.id)) ||
         !['number','string'].includes(typeof d.id))) return '';
+    if(env.rankOnly && (join || !d.content.trim().startsWith('!') || rankName(d.content)===null))return '';
     const hash = createHash('sha256').update(JSON.stringify([room,t,uid,join ? time : String(d.id)])).digest('hex');
     const now = Date.now();
     db.exec('BEGIN IMMEDIATE');
@@ -65,14 +66,23 @@ function createEngine(env, filename, lookup = createLookup(), displayName = ()=>
     try {
       run('DELETE FROM seen WHERE received < ?',now - 86400000);
       if (run('INSERT OR IGNORE INTO seen VALUES (?,?)',hash,now).changes) {
-        run('INSERT OR IGNORE INTO members(room,uid) VALUES (?,?)',room,uid);
-        const actor = get('SELECT * FROM members WHERE room=? AND uid=?',room,uid);
-        if (join) {
-          run('UPDATE members SET joins=joins+1 WHERE id=?',actor.id);
-          result = (displayName(uid) || '#' + actor.id) + ' 님, ' + kst.format(time) + ' · ' + (actor.joins+1) + '번째 입장입니다.' + (displayName(uid)?' (회원 #'+actor.id+')':'') +
-            (actor.blocked ? '\n차단 대상 재입장 · 방장 확인 필요' : '\n환영합니다!\n📢 공지 · '+setting('!공지')+'\n📋 규칙 · '+setting('!규칙'));
-        } else {
-          result = command(actor,d.content.trim());
+        if(env.rankOnly){
+          const name=rankName(d.content);
+          if(name && name.length<=100 && /^[-\p{L}\p{N} ._!?&()'+]+$/u.test(name) && !/^\.+$/.test(name))
+            result=async()=>{
+              const rank=await lookup(name);
+              return name+' · '+(rank?'#'+rank:'순위 미확인');
+            };
+        }else{
+          run('INSERT OR IGNORE INTO members(room,uid) VALUES (?,?)',room,uid);
+          const actor = get('SELECT * FROM members WHERE room=? AND uid=?',room,uid);
+          if (join) {
+            run('UPDATE members SET joins=joins+1 WHERE id=?',actor.id);
+            result = (displayName(uid) || '#' + actor.id) + ' 님, ' + kst.format(time) + ' · ' + (actor.joins+1) + '번째 입장입니다.' + (displayName(uid)?' (회원 #'+actor.id+')':'') +
+              (actor.blocked ? '\n차단 대상 재입장 · 방장 확인 필요' : '\n환영합니다!\n📢 공지 · '+setting('!공지')+'\n📋 규칙 · '+setting('!규칙'));
+          } else {
+            result = command(actor,d.content.trim());
+          }
         }
       }
       db.exec('COMMIT');
