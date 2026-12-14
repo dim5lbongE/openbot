@@ -1,7 +1,8 @@
 // 채자봇 레거시 API · 모든 카카오톡 방(개인톡 포함)에서 순위 명령에 응답합니다.
 
-function fetchLevels(page) {
-    var url = "https://gmdkoreaforum.com/api/demonlist/levels?page=" + page + "&count=1000";
+function fetchLevels(page,source) {
+    var url = source==="AREDL" ? "https://api.aredl.net/v2/api/aredl/levels" :
+        "https://gmdkoreaforum.com/api/demonlist/levels?page=" + page + "&count=1000";
     var con = new java.net.URL(url).openConnection();
     var reader;
     try {
@@ -14,6 +15,7 @@ function fetchLevels(page) {
         var body = [], line;
         while ((line = reader.readLine()) != null) body.push(String(line));
         var result = JSON.parse(body.join("\n"));
+        if (source==="AREDL" && Array.isArray(result)) return result;
         if (result.status !== "success" || !Array.isArray(result.data)) throw Error("API");
         return result.data;
     } finally {
@@ -21,48 +23,75 @@ function fetchLevels(page) {
     }
 }
 
-// The forum's single-level endpoint is case-sensitive and can omit namesakes.
-var catalog = null;
-function levelRank(name) {
-    if (!catalog || Date.now() >= catalog.until) {
-        var index = {}, seen = {}, page = 1, rows, added;
+// Store the two lists separately. AREDL may append a creator or game mode.
+var catalogs = {};
+function levelRank(name,source,position) {
+    source=source || "한포";
+    var aredl=source==="AREDL", catalog=catalogs[source];
+    if (!catalog || Date.now()>=catalog.until) {
+        var index={}, seen={}, page=1, rows, added;
+        var add=function(key,level) {
+            if (!index[key]) index[key]=[];
+            index[key].push(level);
+        };
         do {
-            rows = fetchLevels(page++);
-            added = 0;
-            for (var i=0; i<rows.length; i++) {
-                var row=rows[i], title=clean(row.level_name), rank=Number(row.level_rank);
+            rows=fetchLevels(page++,source);
+            added=0;
+            for (var i=0;i<rows.length;i++) {
+                var row=rows[i], title=clean(aredl?row.name:row.level_name);
+                var rank=Number(aredl?row.position:row.level_rank);
                 if (!title || !(rank>0 && rank%1===0)) continue;
-                var id = "id:"+(row.level_id || "rank:"+rank);
+                var id="id:"+((aredl?row.id:row.level_id) || "rank:"+rank);
                 if (seen[id]) continue;
                 seen[id]=true;
                 added++;
-                var key="map:"+title.toLowerCase();
-                if (!index[key]) index[key]=[];
-                index[key].push({name:title,rank:rank,id:row.level_id,
-                    publisher:clean(row.publisher && row.publisher.nickname)});
+                var level={name:title,rank:rank,id:row.level_id,
+                    legacy:aredl && row.status==="Legacy",
+                    publisher:clean(row.publisher && row.publisher.nickname)};
+                var full=title.toLowerCase();
+                add("map:"+full,level);
+                add("rank:"+rank,level);
+                if (aredl) {
+                    var base=full.replace(/\s+\([^()]+\)$/,"");
+                    if (base!==full) add("map:"+base,level);
+                }
             }
-            if (!added && rows.length===1000) throw Error("Repeated page");
-        } while (rows.length===1000);
+            if (!aredl && !added && rows.length===1000) throw Error("Repeated page");
+        } while (!aredl && rows.length===1000);
         catalog={index:index,until:Date.now()+60000};
+        catalogs[source]=catalog;
     }
-    return (catalog.index["map:"+name.toLowerCase()] || []).slice().sort(function(a,b){return a.rank-b.rank;});
+    var key=position!=null?"rank:"+position:"map:"+name.toLowerCase();
+    return (catalog.index[key] || []).slice().sort(function(a,b){return a.rank-b.rank;});
 }
 
-function formatLevels(name, matches) {
-    if (!matches.length) return name+" · 순위 미확인";
+function formatLevels(name,matches,source,position) {
+    if (!matches.length) return position!=null?"한포 "+position+"위에 해당하는 맵이 없어요.":name+" · 순위 미확인";
     var lines=[];
     for (var i=0;i<matches.length;i++) {
         var m=matches[i], line=m.name+" · #"+m.rank;
-        if (matches.length>1) line+=" · "+(m.publisher || "포럼 ID "+m.id);
+        if (m.legacy) line+=" · Legacy";
+        if (matches.length>1 && source!=="AREDL") line+=" · "+(m.publisher || "포럼 ID "+m.id);
         lines.push(line);
     }
     return lines.join("\n");
 }
 
+function parseRank(text) {
+    if (text==="!순위") return {help:true};
+    var pos=/^!순위[ \t]*([0-9]+)$/.exec(text);
+    if (pos) return {source:"한포",position:Number(pos[1]),name:""};
+    var prefix=/^!순위[ \t]+(.+)$/.exec(text);
+    if (prefix) return {source:"한포",name:prefix[1].trim()};
+    var suffix=/^!(.+)(순위|한포|AREDL)$/i.exec(text);
+    if (!suffix) return null;
+    return {source:suffix[2].toUpperCase()==="AREDL"?"AREDL":"한포",name:suffix[1].trim()};
+}
+
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한국포럼 직결 v6 · 방 제한 없음 로드 완료");
+diag("한포 · AREDL v7 · 방 제한 없음 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -108,8 +137,8 @@ function noticeCommand(sbn) {
     var body=command(item ? item.getCharSequence("text") : b.getCharSequence("android.text"));
     if (!item && title===room && (group || conversation || sub)) body=body.replace(/^[^:\n]{1,60}:\s+(?=[!！])/,"");
     body=command(body);
-    var match=/^!순위[ \t]+(.+)$/.exec(body) || /^!(.+)순위$/.exec(body);
-    if (!match && body!=="!순위") return;
+    var match=parseRank(body);
+    if (!match) return;
     var key=JSON.stringify([room,body]);
     var channel=typeof sbn.getKey==="function" ? String(sbn.getKey()) : room;
     var stampKey=JSON.stringify([channel,body]);
@@ -132,10 +161,10 @@ function noticeCommand(sbn) {
         button.intent.send(Api.getContext(),0,intent);
         return true;
     }};
-    if (!match) return rankReply(body,match,reply);
+    if (match.help) return rankReply(match,reply);
     try {
         new java.lang.Thread(new java.lang.Runnable({run:function(){
-            rankReply(body,match,reply);
+            rankReply(match,reply);
         }})).start();
     } catch (e) {
         delete recent[key];
@@ -153,16 +182,15 @@ function onNotificationPosted(sbn, sm) {
 
 function answer(replier, text) {
     try {
-        var sent = replier.reply("[openbot] " + text);
+        var sent = replier.reply(text);
         diag(sent === false ? "답장 실패" : "답장 요청 완료");
     } catch (err) { diag("답장 오류"); }
 }
 
 function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMultiChat) {
     if (!msg) return;
-    var text = String(msg).replace(/[\u200b\ufeff]/g,"").trim().replace(/^！/,"!");
-    var match = /^!순위[ \t]+(.+)$/.exec(text) || /^!(.+)순위$/.exec(text);
-    if (!match && text !== "!순위") return;
+    var text=command(msg), match=parseRank(text);
+    if (!match) return;
     var pkg = String(packageName);
     var debug = pkg === "com.darktornado.chatbot" || pkg === "com.darktornado.chatbot.debug" ||
         (packageName == null || pkg === "" || pkg === "debug");
@@ -172,25 +200,26 @@ function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMult
         if (!allowedOnce(JSON.stringify([clean(room),text]))) return;
     }
     diag(debug ? "디버그 명령 인식" : "순위 명령 인식");
-    rankReply(text, match, replier);
+    rankReply(match, replier);
 }
 
-function rankReply(text, match, replier) {
-    if (text === "!순위") return answer(replier,"예) !순위 GRIEF");
-    var name = match[1].trim();
-    if (!name || name.length > 100 || !/^[a-zA-Z0-9가-힣 ._!?&()'+-]+$/.test(name) || /^\.+$/.test(name)) {
-        answer(replier,"맵 이름을 확인해 주세요. 예) !순위 GRIEF");
-        return;
+function rankReply(match, replier) {
+    if (match.help) return answer(replier,"예) !순위100 · !GRIEF순위 · !GRIEF한포 · !GRIEFAREDL");
+    var name=match.name;
+    if (match.position!=null) {
+        if (!(match.position>0 && match.position<=999999)) return answer(replier,"순위를 확인해 주세요. 예) !순위100");
+    } else if (!name || name.length>100 || /[\x00-\x1f]/.test(name) || /^\.+\/?$/.test(name)) {
+        return answer(replier,"맵 이름을 확인해 주세요. 예) !순위 GRIEF");
     }
     var result;
     try {
-        var matches = levelRank(name);
+        var matches = levelRank(name,match.source,match.position);
         diag(matches.length ? "조회 성공" : "순위 미확인");
-        result = formatLevels(name,matches);
+        result = formatLevels(name,matches,match.source,match.position);
     } catch (err) {
         var error = String(err);
-        diag(/timeout|timed out/i.test(error) ? "조회 시간 초과" : "한국포럼 요청 오류");
-        result = "한국포럼 연결 실패 · 잠시 후 다시 시도해 주세요.";
+        diag(/timeout|timed out/i.test(error) ? "조회 시간 초과" : match.source+" 요청 오류");
+        result = match.source+" 연결 실패 · 잠시 후 다시 시도해 주세요.";
     }
     answer(replier,result);
 }

@@ -21,7 +21,7 @@ test('다른 방과 단체 판정 실패도 응답하고 타 앱과 듀얼 앱 �
 });
 test('일반 대화, 입장 문구, 도배 및 이전 명령 무응답',()=>{
   const {send,ctx,calls}=setup();
-  for(const t of ['안녕','닉님이 들어왔습니다.','!핑','!공지','!규칙','!도움말','!내정보','!하디 GRIEF','!하디삭제','!리더보드','[openbot] GRIEF · #1',...Array(10).fill('금지어')])
+  for(const t of ['안녕','닉님이 들어왔습니다.','!핑','!공지','!규칙','!도움말','!내정보','!하디 GRIEF','!하디삭제','!리더보드','GRIEF · #1',...Array(10).fill('금지어')])
     assert.equal(send(t),undefined);
   assert.deepEqual(calls,[]);
   assert.match(send('!GRIEF순위'),/#1/);
@@ -88,7 +88,7 @@ function notification(){
 }
 test('알림에서 직접 답장하고 일반 경로 중복 제외',()=>{
  const f=notification();f.post();f.post();assert.equal(f.send('!GRIEF순위'),undefined);
- assert.deepEqual(f.sent,['[openbot] GRIEF · #1']);assert.deepEqual(f.calls,['GRIEF']);
+ assert.deepEqual(f.sent,['GRIEF · #1']);assert.deepEqual(f.calls,['GRIEF']);
 });
 test('묶음 알림은 최신 항목만 사용하고 !순위는 통신 없이 응답',()=>{
  const f=notification();
@@ -99,7 +99,7 @@ test('단체방 정보가 없거나 제목이 달라도 알림에 답장',()=>{
  const f=notification();
  f.values['android.conversationTitle']='다른방';f.post();
  delete f.values['android.conversationTitle'];f.post();
- assert.deepEqual(f.sent,['[openbot] GRIEF · #1','[openbot] GRIEF · #1']);
+ assert.deepEqual(f.sent,['GRIEF · #1','GRIEF · #1']);
 });
 test('요약, 오래된 알림과 인증 필요 동작 차단',()=>{
  for(const change of [f=>f.n.flags=512,
@@ -117,7 +117,31 @@ test('대소문자 무시, 같은 이름과 다른 표기 모두 순위순, 포�
  const out=[];
  for(const t of ['!NeTwOrK순위','!순위 NETWORK','!network순위'])ctx.response('디버그',t,'닉',false,{reply:s=>out.push(s)});
  assert.equal(out.length,3);
- for(const s of out)assert.equal(s,'[openbot] NETWORK · #127 · Agat3\nnetwork · #356 · VanDerVals\nNETWORK · #400 · Other');
- assert.deepEqual(calls,[1,2]);ctx.catalog.until=0;
+ for(const s of out)assert.equal(s,'NETWORK · #127 · Agat3\nnetwork · #356 · VanDerVals\nNETWORK · #400 · Other');
+ assert.deepEqual(calls,[1,2]);ctx.catalogs["한포"].until=0;
  ctx.fetchLevels=p=>[a];assert.equal(ctx.levelRank('network').length,1);
+});
+test('한포 기본, 순위 역검색, AREDL 이름 별칭과 독립 캐시',()=>{
+ const ctx={},calls=[],out=[];
+ vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
+ ctx.fetchLevels=(page,source)=>{
+   calls.push(source);
+   return source==='AREDL'?[{id:'y',name:'Sample (B)',position:201},{id:'x',name:'Sample (A)',position:12}]:
+     [{level_id:1,level_name:'Sample',level_rank:100}];
+ };
+ const ask=t=>ctx.response('디버그',t,'닉',false,{reply:s=>out.push(s)});
+ ['!순위100','!sample한포','!sAmPle순위','!samplearedl','!Sample (B)AREDL','!순위999','!순위0'].forEach(ask);
+ assert.deepEqual(out.slice(0,3),Array(3).fill('Sample · #100'));
+ assert.equal(out[3],'Sample (A) · #12\nSample (B) · #201');
+ assert.equal(out[4],'Sample (B) · #201');
+ assert.match(out[5],/없어요/);assert.match(out[6],/확인/);
+ assert.deepEqual(calls,['한포','AREDL']);
+ assert.ok(out.every(s=>!s.includes('[openbot]')));
+});
+test('알림 바로 답장에서도 신규 명령 파싱',()=>{
+ for(const [cmd,source,pos] of [['!순위100','한포',100],['!GRIEF한포','한포'],['!GRIEFAREDL','AREDL']]){
+   const f=notification(); f.values['android.text']=cmd;
+   f.ctx.levelRank=(name,s,p)=>{assert.equal(s,source);assert.equal(p,pos);return [{name:'Sample',rank:pos||1}]};
+   f.post();assert.deepEqual(f.sent,['Sample · #'+(pos||1)]);
+ }
 });
