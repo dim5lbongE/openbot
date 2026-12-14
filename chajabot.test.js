@@ -35,7 +35,7 @@ test('순위 두 문법, 잘못된 입력, 미등록과 연결 오류',()=>{
   assert.match(send('!unknown순위'),/미확인/);
   assert.deepEqual(calls,['Tidal Wave','GRIEF','unknown']);
   ctx.levelRank=()=>{throw Error()};
-  assert.match(send('!GRIEF순위'),/연결 실패/);
+  assert.match(send('!Acheron순위'),/연결 실패/);
 });
 test('연결 점검은 서버 호출 없이 응답하고 필터 진단에는 개인정보를 남기지 않음',()=>{
   const {send,ctx,calls}=setup(),logs=[];
@@ -85,4 +85,36 @@ test('다섯 인자 디버그 호출은 빈 ROOM에서만 허용',()=>{
  const {ctx,calls}=setup(),out=[];
  const run=()=>ctx.response('디버그','！GRIEF순위','닉',false,{reply:s=>out.push(s)});
  run();ctx.ROOM='방';run();assert.deepEqual(calls,['GRIEF']);assert.match(out[0],/#1/);
+});
+function notification(){
+ const f=setup(),{ctx}=f, sent=[],logs=[];
+ ctx.ROOM='방';ctx.Log={i:t=>logs.push(t)};
+ ctx.Packages={android:{os:{Process:{myUserHandle:()=>({equals:u=>u===1})},Build:{VERSION:{SDK_INT:35}},
+ Bundle:class{putCharSequence(k,v){this[k]=v}}},content:{Intent:class{}},
+ app:{RemoteInput:{addResultsToIntent:(fields,i,r)=>i.text=r.key}}}};
+ ctx.Api={getContext:()=>({})};
+ ctx.java={lang:{Thread:class{constructor(r){this.r=r}start(){this.r.run()}},Runnable:class{constructor(r){return r}}}};
+ const button={getSemanticAction:()=>1,isAuthenticationRequired:()=>false,getRemoteInputs:()=>[{getAllowFreeFormInput:()=>true,getResultKey:()=>'key'}],
+ actionIntent:{getCreatorPackage:()=>'com.kakao.talk',isImmutable:()=>false,send:(c,x,i)=>sent.push(i.text)}};
+ const values={'android.conversationTitle':'방','android.text':'!GRIEF순위'};
+ const n={flags:0,actions:[button],extras:{getCharSequence:k=>values[k],getBoolean:()=>false,getParcelableArray:()=>null}};
+ const post=()=>ctx.onNotificationPosted({getPackageName:()=>'com.kakao.talk',getUser:()=>1,getPostTime:()=>ctx.loadedAt,getNotification:()=>n});
+ return {...f,sent,logs,button,values,n,post};
+}
+test('알림에서 직접 답장하고 일반 경로 중복 제외',()=>{
+ const f=notification();f.post();f.post();assert.equal(f.send('!GRIEF순위'),undefined);
+ assert.deepEqual(f.sent,['[openbot] GRIEF · #1']);assert.deepEqual(f.calls,['GRIEF']);
+});
+test('묶음 알림은 최신 항목만 사용하고 !순위는 통신 없이 응답',()=>{
+ const f=notification();
+ f.n.extras.getParcelableArray=()=>[{}, {getLong:()=>f.ctx.loadedAt,getCharSequence:()=>'!순위'}];
+ f.post();assert.match(f.sent[0],/예/);assert.deepEqual(f.calls,[]);
+});
+test('다른 방, 요약, 오래된 알림과 인증 필요 동작 차단',()=>{
+ for(const change of [f=>f.values['android.conversationTitle']='다른방',f=>f.n.flags=512,
+ f=>f.n.extras.getParcelableArray=()=>[{getLong:()=>Date.now()-60000,getCharSequence:()=>'!GRIEF순위'}],
+ f=>f.button.isAuthenticationRequired=()=>true,f=>f.button.actionIntent.getCreatorPackage=()=>'other',
+ f=>f.n.actions=[],f=>f.ctx.ROOM='']){
+   const f=notification();change(f);f.post();assert.deepEqual(f.sent,[]);assert.deepEqual(f.calls,[]);
+ }
 });
