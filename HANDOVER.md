@@ -79,3 +79,4 @@
 - 요구사항은 휴대폰·채자봇 없이 오픈프로필 외 신규 입장자 내보내기와 맵 순위만 처리. 공식 웹훅은 순위만 응답하도록 축소. 기존 가상 테스트방과 별도 Android 파일은 유지.
 - 공식 웹훅에 프로필 종류와 강퇴 기능이 없어 서버에 선택형 비공식 node-kakao 4.5.0 연동 추가. 로그인된 대상 방에서 user_join, getLatestUserInfo, kickUser 및 chat, sendChat 사용. 라이브러리의 OpenMemberStruct.pli 유무에 의존하므로 누락에 따른 오판 위험. 본인·관리자 제외, 기준 프로필 대조와 재조회, 유효시간과 중복 제한. 기본 disabled. README 설정과 위험 확인 필수.
 - 로컬 SDK 로딩과 메서드 존재 확인, Node 28개 통과. 실제 카카오 로그인, 제휴, 실시간 입장, 내보내기와 재입장 차단, 24시간 운영은 미검증. 인증 세션과 숫자 채널 ID 미제공. 실계정 사용 및 실제 강퇴 없음.
+- Render 배포 확인. /health v3.7.0 e2343cc7 online, openchatWorker=disabled, kakaoConfigured=false, kakaoConnected=false. /api/level?name=GRIEF 응답 1. 운영 카카오톡 방과 연결되지 않았으며 실제 내보내기 비활성.
