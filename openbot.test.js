@@ -228,3 +228,42 @@ test('test room accepts nickname entry and ranks before joining',async t=>{
   assert.match(await send('!차단 1'),/차단 등록/);
   assert.match(await send('!순위 Tidal Wave','guest'),/차단해제/);
 });
+
+test('setup expires, accepts only first matching message and never grants privileges',()=>{
+  let now=100;
+  const config={BOT_TOKEN:'bot',WEBHOOK_SECRET:'secret'};
+  const s=require('./setup').createSetup(config,()=>now);
+  const {command}=s.status();
+  assert.ok(command.startsWith('!연결 '));
+  assert.equal(s.observe(msg('!연결 wrong')),false);
+  assert.equal(s.observe(msg(command)),true);
+  assert.equal(s.observe(msg(command,'other')),false);
+  assert.deepEqual(s.status().result,{ALLOWED_ROOM:'room',ADMIN_USER:'admin'});
+  assert.equal(config.ADMIN_USER,undefined);
+  now+=300001;
+  assert.equal(s.observe(msg(command)),false);
+  assert.equal(s.status().result,undefined);
+  assert.notEqual(s.status().command,command);
+  assert.equal(require('./setup').createSetup(env).status().command,undefined);
+});
+test('setup requires authentication and webhook proof, no token disclosure',async t=>{
+  const server=createServer({...env,ALLOWED_ROOM:'',ADMIN_USER:''},()=>assert.fail());
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  const url='http://127.0.0.1:'+server.address().port;
+  for(const path of ['/setup','/setup/status']) assert.equal((await fetch(url+path)).status,401);
+  const status=async()=> (await fetch(url+'/setup/status',{headers:{
+    Authorization:'Basic '+Buffer.from('admin:pass').toString('base64')}})).json();
+  const first=await status();
+  const post=secret=>fetch(url+'/kakao/webhook',{method:'POST',headers:{
+    'Content-Type':'application/json','X-Openbot-Secret':secret},body:JSON.stringify(msg(first.command))});
+  assert.equal((await post('wrong')).status,403);
+  assert.equal((await status()).result,undefined);
+  assert.equal((await post('test')).status,204);
+  await delay(20);
+  const next=await status();
+  assert.equal(next.result.ADMIN_USER,'admin');
+  assert.ok(!JSON.stringify(next).includes('local'));
+  assert.equal((await (await fetch(url+'/health')).json()).kakaoConfigured,false);
+});

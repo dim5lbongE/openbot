@@ -8,6 +8,7 @@ const {createEngine} = require('./engine');
 const {version} = require('./package.json');
 const page = fs.readFileSync(path.join(__dirname,'dashboard.html'));
 const sandboxPage = fs.readFileSync(path.join(__dirname,'test.html'));
+const setupPage = fs.readFileSync(path.join(__dirname,'setup.html'));
 const callback = 'https://kapi.kakao.com/v1/bot/callback';
 
 function equal(a,b) {
@@ -21,10 +22,12 @@ function createServer(env=process.env, request=fetch, lookup) {
   fs.mkdirSync(path.dirname(filename),{recursive:true});
   const engine = createEngine(env,filename,lookup);
   const sandbox = require('./sandbox').createSandbox();
+  const setup = require('./setup').createSetup(env);
   const configured = Boolean(env.BOT_TOKEN && env.ALLOWED_ROOM && env.WEBHOOK_SECRET);
   let lastCallback = 0;
 
   async function dispatch(event) {
+    if (setup.observe(event)) return;
     const reply = await engine.handle(event);
     const token = event.d.callbackToken;
     if (!reply || !env.BOT_TOKEN || typeof token !== 'string' || !token) return;
@@ -87,7 +90,7 @@ function createServer(env=process.env, request=fetch, lookup) {
       res.setHeader('X-Frame-Options','DENY');
       return end(200,sandboxPage);
     }
-    if (route === '/dashboard') {
+    if (['/dashboard','/setup','/setup/status'].includes(route)) {
       if (!env.DASHBOARD_TOKEN || !equal(req.headers.authorization,
           'Basic '+Buffer.from('admin:'+env.DASHBOARD_TOKEN).toString('base64'))) {
         res.setHeader('WWW-Authenticate','Basic realm="openbot"');
@@ -95,7 +98,12 @@ function createServer(env=process.env, request=fetch, lookup) {
       }
       res.setHeader('Content-Type','text/html; charset=utf-8');
       res.setHeader('X-Frame-Options','DENY');
-      return end(200,page);
+      res.setHeader('Referrer-Policy','no-referrer');
+      if (route === '/setup/status') {
+        res.setHeader('Content-Type','application/json; charset=utf-8');
+        return end(200,JSON.stringify(setup.status()));
+      }
+      return end(200,route==='/setup' ? setupPage : page);
     }
     end(404);
   });

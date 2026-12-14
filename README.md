@@ -1,4 +1,4 @@
-# openbot 3.2.1
+# openbot 3.3.0
 
 카카오톡 그룹채팅용 웹훅 서버입니다. [진행 기록](HANDOVER.md) · [운영 상태](https://openbot-69jt.onrender.com/health)
 
@@ -52,3 +52,11 @@ DB에는 방·사용자 키, 입장 횟수, 경고, 차단, 하디, 감지 설�
 
 승인 후 웹훅 주소는 https://openbot-69jt.onrender.com/kakao/webhook 입니다. 공개 테스트방 주소를 웹훅으로 등록하지 마세요.
 Render 유료 디스크를 사용하는 경우 예를 들어 /var/data 에 디스크를 연결하고 DB_PATH=/var/data/openbot.sqlite 를 설정합니다. 경로 설정만으로 디스크가 생기지 않습니다. [Render 디스크 안내](https://render.com/docs/disks)
+
+## 최초 오픈채팅 연결
+
+1. [그룹채팅 봇 제휴 신청](https://with.kakao.com/proposition?page=chatbot&type=service) 승인 후 카카오디벨로퍼스에서 봇을 생성합니다.
+2. Render 환경 변수에 BOT_TOKEN과 서로 다른 무작위 비밀값 WEBHOOK_SECRET, DASHBOARD_TOKEN을 저장합니다. 공개 저장소나 채팅에 올리지 마세요.
+3. 카카오에 위 웹훅 URL과 X-Openbot-Secret 헤더를 설정하고 대상 방의 ☰ → 챗봇 beta에서 봇을 초대합니다.
+4. [연결 화면](https://openbot-69jt.onrender.com/setup)에 admin과 DASHBOARD_TOKEN으로 로그인합니다. 관리자 본인이 대상 방에서 봇을 호출해 표시된 일회용 명령을 보내고 5분 안에 결과를 확인합니다. 첫 일치 발화의 방·사용자 키만 임시 표시합니다. 연결 코드에 자동 권한 부여 기능은 없습니다.
+5. 본인 요청임을 확인하고 ALLOWED_ROOM과 ADMIN_USER를 Render 환경 변수에 저장합니다. 재배포 후 봇을 호출해 !내정보와 !순위 GRIEF를 확인합니다. 한 방 필터는 봇 자체의 검색 노출 여부와 별개입니다.

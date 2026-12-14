@@ -1,6 +1,6 @@
 {
     "name": "openbot",
-    "version": "3.2.1",
+    "version": "3.3.0",
     "description": "KakaoTalk OpenChat Management Bot",
     "main": "index.js",
     "scripts": {
