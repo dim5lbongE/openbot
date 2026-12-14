@@ -1,4 +1,4 @@
-// 채자봇 레거시 API · 모든 카카오톡 방(개인톡 포함)에서 순위 명령에 응답합니다.
+// 채자봇 레거시 API · 삼성 듀얼 메신저 전용. 기본 공간에서 실행하세요.
 
 function fetchLevels(page,source) {
     var url = source==="AREDL" ? "https://api.aredl.net/v2/api/aredl/levels" :
@@ -91,7 +91,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL v7 · 방 제한 없음 로드 완료");
+diag("한포 · AREDL v8 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -110,11 +110,25 @@ function allowedOnce(key) {
     recent[key] = now;
     return true;
 }
-function findButton(n, sdk) {
+// Samsung Dual Messenger profile 95 only. Do not treat arbitrary secondary
+// profiles (including work and Secure Folder) as clones.
+function dualUser(sbn) {
+    var os=Packages.android.os;
+    if (String(os.Build.MANUFACTURER).toLowerCase()!=="samsung") return false;
+    var owner=os.UserHandle.getUserHandleForUid(0);
+    var dual=os.UserHandle.getUserHandleForUid(9500000);
+    return owner.equals(os.Process.myUserHandle()) && !owner.equals(dual) &&
+        dual.equals(sbn.getUser()) && String(sbn.getPackageName())==="com.kakao.talk";
+}
+function sameCreator(sbn,intent) {
+    return dualUser(sbn) && String(intent.getCreatorPackage())==="com.kakao.talk" &&
+        sbn.getUser().equals(intent.getCreatorUserHandle());
+}
+function findButton(n, sdk, sbn) {
     var actions = n.actions || [];
     for (var i=0;i<actions.length;i++) {
         var a=actions[i], intent=a.actionIntent;
-        if (!intent || String(intent.getCreatorPackage()) !== "com.kakao.talk") continue;
+        if (!intent || !sameCreator(sbn,intent)) continue;
         if (sdk>=31 && (intent.isImmutable() || a.isAuthenticationRequired())) continue;
         if (!(sdk>=28 && Number(a.getSemanticAction())===1) && !/답장|회신|reply/i.test(clean(a.title))) continue;
         var inputs=a.getRemoteInputs() || [];
@@ -146,18 +160,19 @@ function noticeCommand(sbn) {
     var now=Date.now();
     if (!stamp || stamp<loadedAt || stamp<=stamps[stampKey] || now-stamp>30000 || stamp>now+5000) return;
     var os=Packages.android;
-    if (!os.os.Process.myUserHandle().equals(sbn.getUser())) return;
-    var button=findButton(n,Number(os.os.Build.VERSION.SDK_INT));
+    if (!dualUser(sbn)) return;
+    var button=findButton(n,Number(os.os.Build.VERSION.SDK_INT),sbn);
     if (!button) return diag("명령 수신 · 사용 가능한 답장 버튼 없음");
     for (var k in stamps) if (now-stamps[k]>30000) delete stamps[k];
     stamps[stampKey]=stamp;
     if (!allowedOnce(key)) return;
-    diag("알림에서 순위 명령 인식");
+    diag("듀얼 알림과 답장 계정 확인");
     var reply={reply:function(value) {
         if (Date.now()-now>45000) return false;
         var intent=new os.content.Intent(), result=new os.os.Bundle();
         result.putCharSequence(button.key,String(value));
         os.app.RemoteInput.addResultsToIntent(button.inputs,intent,result);
+        if (!sameCreator(sbn,button.intent)) return false;
         button.intent.send(Api.getContext(),0,intent);
         return true;
     }};
@@ -173,11 +188,16 @@ function noticeCommand(sbn) {
 }
 function onNotificationPosted(sbn, sm) {
     if (!sbn || String(sbn.getPackageName())!=="com.kakao.talk") return;
-    if (Date.now()-lastNotice >= 15000) {
-        lastNotice=Date.now();
-        diag("카톡 알림 수신");
-    }
-    try { noticeCommand(sbn); } catch (e) { diag("알림 형식 또는 권한 확인 필요"); }
+    try {
+        if (!dualUser(sbn)) {
+            if (Date.now()-lastNotice>=15000) {
+                lastNotice=Date.now();
+                diag("기본 또는 미확인 프로필 제외");
+            }
+            return;
+        }
+        noticeCommand(sbn);
+    } catch (e) { diag("듀얼 알림 확인 실패 · 전송 안 함"); }
 }
 
 function answer(replier, text) {
@@ -191,16 +211,13 @@ function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMult
     if (!msg) return;
     var text=command(msg), match=parseRank(text);
     if (!match) return;
-    var pkg = String(packageName);
-    var debug = pkg === "com.darktornado.chatbot" || pkg === "com.darktornado.chatbot.debug" ||
-        (packageName == null || pkg === "" || pkg === "debug");
-    if (!debug) {
-        if (pkg !== "com.kakao.talk") return diag("다른 앱 제외");
-        if (String(isMultiChat) === "true") return diag("듀얼 메신저 제외");
-        if (!allowedOnce(JSON.stringify([clean(room),text]))) return;
+    // Ordinary replier sessions can be keyed by room name. Never use one
+    // for live chats, even when the parser says isMultiChat=true.
+    var pkg=String(packageName);
+    if (pkg==="com.darktornado.chatbot" || pkg==="com.darktornado.chatbot.debug") {
+        diag("디버그 명령 인식");
+        rankReply(match,replier);
     }
-    diag(debug ? "디버그 명령 인식" : "순위 명령 인식");
-    rankReply(match, replier);
 }
 
 function rankReply(match, replier) {

@@ -3,7 +3,7 @@ function setup(){
   const calls=[], ctx={};
   vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
   ctx.levelRank=name=>{calls.push(name);const rank=({GRIEF:1,'Tidal Wave':7})[name];return rank?[{name,rank}]:[]};
-  function send(msg,room='방',group=true,pkg='com.kakao.talk',multi=false){
+  function send(msg,room='방',group=true,pkg='com.darktornado.chatbot',multi=false){
     let replies=[];
     ctx.response(room,msg,'닉',group,{reply:s=>replies.push(s)},null,pkg,multi);
     assert.ok(replies.length<=1);
@@ -11,13 +11,14 @@ function setup(){
   }
   return {send,ctx,calls};
 }
-test('다른 방과 단체 판정 실패도 응답하고 타 앱과 듀얼 앱 제외',()=>{
-  const {send,calls}=setup();
-  assert.match(send('!GRIEF순위','방'),/#1/);
-  assert.match(send('!GRIEF순위','다른방',false),/#1/);
-  assert.equal(send('!GRIEF순위','기타',true,'other'),undefined);
-  assert.equal(send('!GRIEF순위','듀얼',true,'com.kakao.talk',true),undefined);
-  assert.deepEqual(calls,['GRIEF','GRIEF']);
+test('일반 답장 세션은 본계정, 복제, 미확인 모두 전송 금지',()=>{
+ const {send,ctx,calls}=setup();
+ for(const multi of [true,false,null,'true']){
+   assert.equal(send('!GRIEF순위','방',true,'com.kakao.talk',multi),undefined);
+ }
+ for(const pkg of [null,undefined,'other','debug',''])
+   ctx.response('방','!GRIEF순위','닉',true,{reply:()=>assert.fail()},null,pkg,true);
+ assert.deepEqual(calls,[]);
 });
 test('일반 대화, 입장 문구, 도배 및 이전 명령 무응답',()=>{
   const {send,ctx,calls}=setup();
@@ -40,11 +41,11 @@ test('순위 두 문법, 잘못된 입력, 미등록과 연결 오류',()=>{
 test('연결 점검은 서버 호출 없이 응답하고 필터 진단에는 개인정보를 남기지 않음',()=>{
   const {send,ctx,calls}=setup(),logs=[];
   ctx.Log={i:s=>logs.push(s)};
-  ctx.onNotificationPosted({getPackageName:()=>'com.kakao.talk'});
+
   send('!순위','비공개방',false);
-  assert.match(send('!순위','방',true,'com.kakao.talk',new Boolean(false)),/예/);
+  assert.match(send('!순위','방'),/예/);
   assert.deepEqual(calls,[]);
-  assert.match(logs.join(),/카톡 알림 수신.*순위 명령 인식.*답장 요청 완료/);
+  assert.match(logs.join(),/디버그 명령 인식.*답장 요청 완료/);
   assert.doesNotMatch(logs.join(),/비공개방|GRIEF|닉/);
 });
 test('자바 HTTP 응답 숫자 변환과 느린 요청 제한, 종료 처리',()=>{
@@ -60,11 +61,11 @@ test('자바 HTTP 응답 숫자 변환과 느린 요청 제한, 종료 처리',(
   assert.equal(url,'https://gmdkoreaforum.com/api/demonlist/levels?page=1&count=1000');
   assert.ok(closed&&done&&connect>=15000&&read>=25000);
 });
-test('디버그와 다섯 인자 호출 지원',()=>{
+test('명확한 디버그 호출만 허용',()=>{
  const {ctx,send}=setup(),out=[];
  assert.match(send('!GRIEF순위','테스트',false,'com.darktornado.chatbot'),/#1/);
  ctx.response('디버그','！GRIEF순위','닉',false,{reply:s=>out.push(s)});
- assert.match(out[0],/#1/);
+ assert.equal(out.length,0);
 });
 test('로드할 때 자동으로 포럼에 접속하지 않음',()=>{
  const ctx={java:{lang:{Thread:class{constructor(){assert.fail()}}}}};
@@ -74,20 +75,23 @@ test('로드할 때 자동으로 포럼에 접속하지 않음',()=>{
 function notification(){
  const f=setup(),{ctx}=f, sent=[],logs=[];
  ctx.Log={i:t=>logs.push(t)};
- ctx.Packages={android:{os:{Process:{myUserHandle:()=>({equals:u=>u===1})},Build:{VERSION:{SDK_INT:35}},
+ const handle=id=>({id,equals:u=>u?.id===id});
+ const profile={app:0,user:95,creator:95};
+ ctx.Packages={android:{os:{UserHandle:{getUserHandleForUid:uid=>handle(Math.floor(uid/100000))},
+ Process:{myUserHandle:()=>handle(profile.app)},Build:{MANUFACTURER:'samsung',VERSION:{SDK_INT:35}},
  Bundle:class{putCharSequence(k,v){this[k]=v}}},content:{Intent:class{}},
  app:{RemoteInput:{addResultsToIntent:(fields,i,r)=>i.text=r.key}}}};
  ctx.Api={getContext:()=>({})};
  ctx.java={lang:{Thread:class{constructor(r){this.r=r}start(){this.r.run()}},Runnable:class{constructor(r){return r}}}};
  const button={getSemanticAction:()=>1,isAuthenticationRequired:()=>false,getRemoteInputs:()=>[{getAllowFreeFormInput:()=>true,getResultKey:()=>'key'}],
- actionIntent:{getCreatorPackage:()=>'com.kakao.talk',isImmutable:()=>false,send:(c,x,i)=>sent.push(i.text)}};
+ actionIntent:{getCreatorUserHandle:()=>handle(profile.creator),getCreatorPackage:()=>'com.kakao.talk',isImmutable:()=>false,send:(c,x,i)=>sent.push(i.text)}};
  const values={'android.conversationTitle':'방','android.text':'!GRIEF순위'};
  const n={flags:0,actions:[button],extras:{getCharSequence:k=>values[k],getBoolean:()=>false,getParcelableArray:()=>null}};
- const post=()=>ctx.onNotificationPosted({getPackageName:()=>'com.kakao.talk',getUser:()=>1,getPostTime:()=>ctx.loadedAt,getNotification:()=>n});
- return {...f,sent,logs,button,values,n,post};
+ const post=()=>ctx.onNotificationPosted({getPackageName:()=>'com.kakao.talk',getUser:()=>handle(profile.user),getPostTime:()=>ctx.loadedAt,getNotification:()=>n});
+ return {...f,sent,logs,button,values,n,post,profile};
 }
 test('알림에서 직접 답장하고 일반 경로 중복 제외',()=>{
- const f=notification();f.post();f.post();assert.equal(f.send('!GRIEF순위'),undefined);
+ const f=notification();f.post();f.post();assert.equal(f.send('!GRIEF순위','방',true,'com.kakao.talk',true),undefined);
  assert.deepEqual(f.sent,['GRIEF · #1']);assert.deepEqual(f.calls,['GRIEF']);
 });
 test('묶음 알림은 최신 항목만 사용하고 !순위는 통신 없이 응답',()=>{
@@ -115,7 +119,7 @@ test('대소문자 무시, 같은 이름과 다른 표기 모두 순위순, 포�
  const a=row(1,'NETWORK',127,'Agat3'),b=row(2,'network',356,'VanDerVals'),calls=[];
  ctx.fetchLevels=p=>{calls.push(p);return p===1?Array(1000).fill(b):[b,a,row(3,'NETWORK',400,'Other'),row(4,'Network II',3,'Extra')]};
  const out=[];
- for(const t of ['!NeTwOrK순위','!순위 NETWORK','!network순위'])ctx.response('디버그',t,'닉',false,{reply:s=>out.push(s)});
+ for(const t of ['!NeTwOrK순위','!순위 NETWORK','!network순위'])ctx.response('디버그',t,'닉',false,{reply:s=>out.push(s)},null,'com.darktornado.chatbot');
  assert.equal(out.length,3);
  for(const s of out)assert.equal(s,'NETWORK · #127 · Agat3\nnetwork · #356 · VanDerVals\nNETWORK · #400 · Other');
  assert.deepEqual(calls,[1,2]);ctx.catalogs["한포"].until=0;
@@ -129,7 +133,7 @@ test('한포 기본, 순위 역검색, AREDL 이름 별칭과 독립 캐시',()=
    return source==='AREDL'?[{id:'y',name:'Sample (B)',position:201},{id:'x',name:'Sample (A)',position:12}]:
      [{level_id:1,level_name:'Sample',level_rank:100}];
  };
- const ask=t=>ctx.response('디버그',t,'닉',false,{reply:s=>out.push(s)});
+ const ask=t=>ctx.response('디버그',t,'닉',false,{reply:s=>out.push(s)},null,'com.darktornado.chatbot');
  ['!순위100','!sample한포','!sAmPle순위','!samplearedl','!Sample (B)AREDL','!순위999','!순위0'].forEach(ask);
  assert.deepEqual(out.slice(0,3),Array(3).fill('Sample · #100'));
  assert.equal(out[3],'Sample (A) · #12\nSample (B) · #201');
@@ -144,4 +148,20 @@ test('알림 바로 답장에서도 신규 명령 파싱',()=>{
    f.ctx.levelRank=(name,s,p)=>{assert.equal(s,source);assert.equal(p,pos);return [{name:'Sample',rank:pos||1}]};
    f.post();assert.deepEqual(f.sent,['Sample · #'+(pos||1)]);
  }
+});
+test('기본, 보안 폴더, 미확인 프로필 및 발급자 불일치 차단',()=>{
+ for(const [app,user,creator] of [[0,0,0],[0,0,95],[0,95,0],[0,150,150],[0,95,150],[95,95,95],[0,null,null]]){
+   const f=notification(); Object.assign(f.profile,{app,user,creator});f.post();
+   assert.deepEqual(f.sent,[]);assert.deepEqual(f.calls,[]);
+ }
+});
+test('같은 방에서 본계정이 먼저 받아도 듀얼만 한 번 발송',()=>{
+ const f=notification(); f.profile.user=0;f.post();f.profile.user=95;f.post();f.post();
+ assert.deepEqual(f.sent,['GRIEF · #1']);
+});
+test('조회 도중 발급자 변경과 프로필 API 누락 시 발송 없음',()=>{
+ const f=notification();f.ctx.levelRank=()=>{f.profile.creator=0;return []};f.post();
+ assert.deepEqual(f.sent,[]);
+ const g=notification();delete g.button.actionIntent.getCreatorUserHandle;g.post();
+ assert.deepEqual(g.sent,[]);
 });
