@@ -80,3 +80,7 @@
 - 공식 웹훅에 프로필 종류와 강퇴 기능이 없어 서버에 선택형 비공식 node-kakao 4.5.0 연동 추가. 로그인된 대상 방에서 user_join, getLatestUserInfo, kickUser 및 chat, sendChat 사용. 라이브러리의 OpenMemberStruct.pli 유무에 의존하므로 누락에 따른 오판 위험. 본인·관리자 제외, 기준 프로필 대조와 재조회, 유효시간과 중복 제한. 기본 disabled. README 설정과 위험 확인 필수.
 - 로컬 SDK 로딩과 메서드 존재 확인, Node 28개 통과. 실제 카카오 로그인, 제휴, 실시간 입장, 내보내기와 재입장 차단, 24시간 운영은 미검증. 인증 세션과 숫자 채널 ID 미제공. 실계정 사용 및 실제 강퇴 없음.
 - Render 배포 확인. /health v3.7.0 e2343cc7 online, openchatWorker=disabled, kakaoConfigured=false, kakaoConnected=false. /api/level?name=GRIEF 응답 1. 운영 카카오톡 방과 연결되지 않았으며 실제 내보내기 비활성.
+
+## 2026-12-14 · 채자봇 순위 무응답 진단
+- 이 환경의 Render GRIEF 조회 두 번 모두 1위로 응답했으며 전체 12.33초와 11.39초 소요. 단말의 실제 읽기 지연·원인은 미확정. 연결 제한 15초, 읽기 25초로 조정하고 Java 반환값을 변환함.
+- 채자봇 로거에서 로드, 카톡 알림, 단체방·방 이름 필터, 순위 요청과 답장 단계를 구분. 방 이름, 발신자, 메시지 원문은 기록하지 않음. 다른 사람이 !순위 단독 전송 후 !GRIEF순위로 점검. Node 30개 통과, 실기기 수신 미확인. 복사한 스크립트는 수동 교체 필요.

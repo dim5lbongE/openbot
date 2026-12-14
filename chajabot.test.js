@@ -37,3 +37,25 @@ test('순위 두 문법, 잘못된 입력, 미등록과 연결 오류',()=>{
   ctx.levelRank=()=>{throw Error()};
   assert.match(send('!GRIEF순위'),/연결 실패/);
 });
+test('연결 점검은 서버 호출 없이 응답하고 필터 진단에는 개인정보를 남기지 않음',()=>{
+  const {send,ctx,calls}=setup(),logs=[];
+  ctx.Log={i:s=>logs.push(s)};ctx.ROOM='방';
+  ctx.onNotificationPosted({getPackageName:()=>'com.kakao.talk'});
+  send('!GRIEF순위','비공개방');
+  send('!GRIEF순위','방',false);
+  assert.match(send('!순위','방',true,'com.kakao.talk',new Boolean(false)),/예/);
+  assert.deepEqual(calls,[]);
+  assert.match(logs.join(),/카톡 알림 수신.*방 이름 불일치.*단체방 인식 실패.*답장 요청 완료/);
+  assert.doesNotMatch(logs.join(),/비공개방|GRIEF|닉/);
+});
+test('자바 HTTP 응답 숫자 변환과 느린 요청 제한, 종료 처리',()=>{
+  let closed=false,done=false,read,connect;
+  const con={setConnectTimeout:v=>connect=v,setReadTimeout:v=>read=v,setInstanceFollowRedirects(){},
+    getResponseCode:()=>new Number(200),getInputStream(){},disconnect:()=>done=true};
+  const ctx={java:{net:{URL:class{openConnection(){return con}}},io:{InputStreamReader:class{},BufferedReader:class{
+    readLine(){return '{"rank":1}'} close(){closed=true}
+  }}}};
+  vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
+  assert.equal(ctx.levelRank('GRIEF'),1);
+  assert.ok(closed&&done&&connect>=15000&&read>=25000);
+});
