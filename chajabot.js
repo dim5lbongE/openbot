@@ -10,6 +10,13 @@ function fetchLevels(page,source) {
         con.setReadTimeout(25000);
         con.setInstanceFollowRedirects(false);
         var code = Number(con.getResponseCode());
+        if (code===429) {
+            var error=Error("HTTP 429"), header="";
+            try { header=String(con.getHeaderField("Retry-After")); } catch (ignored) {}
+            var after=/^\d+$/.test(header)?Date.now()+Number(header)*1000:Date.parse(header);
+            error.retryAfter=Math.max(Date.now()+lifetime,after || 0);
+            throw error;
+        }
         if (code !== 200) throw Error("HTTP " + code);
         reader = new java.io.BufferedReader(new java.io.InputStreamReader(con.getInputStream(), "UTF-8"));
         var body = [], line;
@@ -23,46 +30,104 @@ function fetchLevels(page,source) {
     }
 }
 
-// Store the two lists separately. AREDL may append a creator or game mode.
-var catalogs = {};
-function levelRank(name,source,position) {
-    source=source || "한포";
-    var aredl=source==="AREDL", catalog=catalogs[source];
-    if (!catalog || Date.now()>=catalog.until) {
-        var index={}, seen={}, page=1, rows, added;
-        var add=function(key,level) {
-            if (!index[key]) index[key]=[];
-            index[key].push(level);
-        };
-        do {
-            rows=fetchLevels(page++,source);
-            added=0;
-            for (var i=0;i<rows.length;i++) {
-                var row=rows[i], title=clean(aredl?row.name:row.level_name);
-                var rank=Number(aredl?row.position:row.level_rank);
-                if (!title || !(rank>0 && rank%1===0)) continue;
-                var id="id:"+((aredl?row.id:row.level_id) || "rank:"+rank);
-                if (seen[id]) continue;
-                seen[id]=true;
-                added++;
-                var level={name:title,rank:rank,id:row.level_id,
-                    legacy:aredl && row.status==="Legacy",
-                    publisher:clean(row.publisher && row.publisher.nickname)};
-                var full=title.toLowerCase();
-                add("map:"+full,level);
-                add("rank:"+rank,level);
-                if (aredl) {
-                    var base=full.replace(/\s+\([^()]+\)$/,"");
-                    if (base!==full) add("map:"+base,level);
-                }
-            }
-            if (!aredl && !added && rows.length===1000) throw Error("Repeated page");
-        } while (!aredl && rows.length===1000);
-        catalog={index:index,until:Date.now()+60000};
-        catalogs[source]=catalog;
+// Share downloads across rooms, never persist messages or chat identities.
+var catalogs={}, retryAt={}, lifetime=30*60*1000;
+function makeLock() {
+    try { return new java.util.concurrent.locks.ReentrantLock(); }
+    catch (ignored) { return null; }
+}
+var locks={"한포":makeLock(),AREDL:makeLock()};
+function pref(key,value) {
+    try {
+        var db=Api.getContext().getSharedPreferences("openbot_rank_v9",0);
+        if (value===undefined) return String(db.getString(key,""));
+        db.edit().putString(key,value).apply();
+    } catch (ignored) {
+        if (value!==undefined) diag("기기 저장 불가 · 메모리만 사용");
     }
+    return "";
+}
+function downloadList(source) {
+    var aredl=source==="AREDL", levels=[], seen={}, page=1, rows;
+    do {
+        if (page>20) throw Error("Pagination");
+        rows=fetchLevels(page++,source);
+        var before=levels.length;
+        for (var i=0;i<rows.length;i++) {
+            var row=rows[i], title=clean(aredl?row.name:row.level_name);
+            var rank=Number(aredl?row.position:row.level_rank);
+            if (!title || !(rank>0 && rank%1===0)) throw Error("Invalid level");
+            var id="id:"+((aredl?row.id:row.level_id) || "rank:"+rank);
+            if (seen[id]) continue;
+            seen[id]=true;
+            levels.push({name:title,rank:rank,id:row.level_id,
+                legacy:aredl && row.status==="Legacy",
+                publisher:clean(row.publisher && row.publisher.nickname)});
+        }
+        if (!aredl && before===levels.length && rows.length===1000) throw Error("Repeated page");
+    } while (!aredl && rows.length===1000);
+    return {levels:levels,saved:Date.now()};
+}
+function buildIndex(source,data) {
+    if (!data || !Array.isArray(data.levels) || !data.levels.length ||
+        !(data.saved>0 && data.saved<=Date.now())) throw Error("Invalid catalog");
+    var index={};
+    function add(key,level) {
+        if (!index[key]) index[key]=[];
+        index[key].push(level);
+    }
+    for (var i=0;i<data.levels.length;i++) {
+        var level=data.levels[i], full=level.name.toLowerCase();
+        if (!full || !(level.rank>0)) throw Error("Invalid row");
+        add("map:"+full,level);
+        add("rank:"+level.rank,level);
+        if (source==="AREDL") {
+            var base=full.replace(/\s+\([^()]+\)$/,"");
+            if (base!==full) add("map:"+base,level);
+        }
+    }
+    return {index:index,saved:data.saved,until:data.saved+lifetime};
+}
+function getCatalog(source) {
+    var lock=locks[source];
+    if (lock) lock.lock();
+    try {
+        var catalog=catalogs[source];
+        if (retryAt[source]===undefined) {
+            retryAt[source]=Number(pref(source+"_retry")) || 0;
+            var json=pref(source);
+            if (json) {
+                try { catalog=catalogs[source]=buildIndex(source,JSON.parse(json)); }
+                catch (ignored) { diag("저장 목록 손상 · 다시 조회"); }
+            }
+        }
+        if (catalog && Date.now()<catalog.until) return catalog;
+        if (Date.now()<retryAt[source]) {
+            if (catalog) return catalog;
+            throw Error("Retry later");
+        }
+        try {
+            var data=downloadList(source);
+            var fresh=buildIndex(source,data);
+            pref(source,JSON.stringify(data));
+            retryAt[source]=0;
+            pref(source+"_retry","0");
+            return catalogs[source]=fresh;
+        } catch (e) {
+            retryAt[source]=Math.max(Date.now()+60000,Number(e.retryAfter)||0);
+            pref(source+"_retry",String(retryAt[source]));
+            if (!catalog) throw e;
+            diag(source+" 갱신 실패 · 마지막 저장 목록 사용");
+            return catalog;
+        }
+    } finally { if (lock) lock.unlock(); }
+}
+function levelRank(name,source,position) {
+    var catalog=getCatalog(source || "한포");
     var key=position!=null?"rank:"+position:"map:"+name.toLowerCase();
-    return (catalog.index[key] || []).slice().sort(function(a,b){return a.rank-b.rank;});
+    var result=(catalog.index[key] || []).slice().sort(function(a,b){return a.rank-b.rank;});
+    if (Date.now()>=catalog.until) result.oldMinutes=Math.floor((Date.now()-catalog.saved)/60000);
+    return result;
 }
 
 function formatLevels(name,matches,source,position) {
@@ -91,7 +156,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL v8 · 듀얼 전용 로드 완료");
+diag("한포 · AREDL v9 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -233,10 +298,13 @@ function rankReply(match, replier) {
         var matches = levelRank(name,match.source,match.position);
         diag(matches.length ? "조회 성공" : "순위 미확인");
         result = formatLevels(name,matches,match.source,match.position);
+        if (matches.oldMinutes!=null) result+="\n("+matches.oldMinutes+"분 전 저장 순위)";
     } catch (err) {
         var error = String(err);
         diag(/timeout|timed out/i.test(error) ? "조회 시간 초과" : match.source+" 요청 오류");
-        result = match.source+" 연결 실패 · 잠시 후 다시 시도해 주세요.";
+        var wait=Math.ceil(((retryAt[match.source]||0)-Date.now())/60000);
+        result = wait>0 ? match.source+" 저장 목록 없음 · "+wait+"분 후 다시 시도해 주세요." :
+            match.source+" 연결 실패 · 잠시 후 다시 시도해 주세요.";
     }
     answer(replier,result);
 }

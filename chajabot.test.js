@@ -165,3 +165,41 @@ test('조회 도중 발급자 변경과 프로필 API 누락 시 발송 없음',
  const g=notification();delete g.button.actionIntent.getCreatorUserHandle;g.post();
  assert.deepEqual(g.sent,[]);
 });
+function cacheDevice(){
+ const store=new Map();let now=100000000;
+ function boot(){
+   const prefs={getString:(k,d)=>store.get(k)??d,edit:()=>({putString:(k,v)=>({apply:()=>store.set(k,v)})})};
+   const ctx={Api:{getContext:()=>({getSharedPreferences:()=>prefs})},Date:{now:()=>now,parse:Date.parse}};
+   vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
+   return ctx;
+ }
+ return {boot,advance:n=>{now+=n*60000},store};
+}
+test('목록당 한 번으로 1만 조회, 재시작 후 복원 및 30분 뒤 갱신',()=>{
+ const d=cacheDevice();let ctx=d.boot(),calls=0;
+ const load=()=>[{level_id:1,level_name:'X',level_rank:++calls}];
+ ctx.fetchLevels=load;
+ for(let i=0;i<10000;i++)assert.equal(ctx.levelRank('x')[0].rank,1);
+ ctx=d.boot();ctx.fetchLevels=load;d.advance(29);
+ assert.equal(ctx.levelRank('x')[0].rank,1);assert.equal(calls,1);
+ d.advance(1);assert.equal(ctx.levelRank('x')[0].rank,2);assert.equal(calls,2);
+});
+test('429 후 Retry-After 동안 재시작해도 요청 없이 저장 결과 표시',()=>{
+ const d=cacheDevice();let ctx=d.boot(),calls=0;
+ ctx.fetchLevels=()=>[{id:'a',name:'A',position:3}];ctx.levelRank('A','AREDL');
+ d.advance(31);ctx=d.boot();
+ ctx.java={net:{URL:class{openConnection(){calls++;return {setConnectTimeout(){},setReadTimeout(){},setInstanceFollowRedirects(){},
+  getResponseCode:()=>429,getHeaderField:()=>'3600',disconnect(){}}}}}};
+ let out;ctx.rankReply(ctx.parseRank('!aAREDL'),{reply:s=>out=s});
+ assert.match(out,/#3.*\n.*31분 전/);assert.equal(calls,1);
+ d.advance(59);ctx=d.boot();ctx.fetchLevels=()=>{calls++;return [{name:'A',position:2}]};
+ assert.equal(ctx.levelRank('a','AREDL')[0].rank,3);assert.equal(calls,1);
+ d.advance(1);assert.equal(ctx.levelRank('a','AREDL')[0].rank,2);
+});
+test('빈 응답과 연결 오류는 정상 저장본을 덮어쓰지 않음',()=>{
+ const d=cacheDevice(),ctx=d.boot();ctx.fetchLevels=()=>[{level_name:'X',level_rank:1}];
+ ctx.levelRank('X');d.advance(31);ctx.fetchLevels=()=>[];
+ assert.equal(ctx.levelRank('X')[0].rank,1);d.advance(2);
+ ctx.fetchLevels=()=>{throw Error('offline')};
+ assert.equal(ctx.levelRank('X')[0].rank,1);assert.equal(d.boot().levelRank('X')[0].rank,1);
+});
