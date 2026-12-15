@@ -350,11 +350,8 @@ test('SDK dual-only example: debug, main, wrong creator, duplicate and stale',()
 });
 test('공동 방장 연결, 이전 설정 보존, 양방향 관리와 동명이인 차단',()=>{
  const store={roles11:JSON.stringify({owner:'a',nick:'dim5l',room:'title:방',title:'',admins:[{id:'old',code:'12345678'}]})};
+ store.roles11=JSON.stringify({...JSON.parse(store.roles11),coOwner:'b',coHash:'legacy'});
  const f=leaderboard(store), nick='공동 방장 (모 120)';
- const hash=()=>require('node:crypto').createHash('sha256');
- f.ctx.CO_OWNER_HASH=hash().update(nick).digest('hex');
- f.ctx.java.lang.String=class{constructor(s){this.getBytes=()=>Buffer.from(s)}};
- f.ctx.java.security={MessageDigest:{getInstance:()=>({digest:b=>new Int8Array(hash().update(b).digest())})}};
  f.values['android.conversationTitle']='다른방';
  assert.match(f.live('!관리자목록','wrong',nick),/등록된 방/);
  f.values['android.conversationTitle']='방';
@@ -366,9 +363,34 @@ test('공동 방장 연결, 이전 설정 보존, 양방향 관리와 동명이�
  assert.match(f.live('!관리자삭제 @멤버','a','dim5l'),/삭제 완료/);
  assert.match(f.live('!관리자삭제 @변경','a','dim5l'),/방장은/);
  const g=leaderboard(store);
- g.ctx.CO_OWNER_HASH=f.ctx.CO_OWNER_HASH;
+
  assert.match(g.live('!리더보드추가 A GRIEF','b'),/등록 완료/);
  assert.match(g.live('!리더보드삭제 A','a'),/삭제 완료/);
  g.send('!방장초기화');
  assert.match(g.live('!관리자목록','b'),/방장만/);
+});
+test('대표만 여러 공동 방장 지정, 승격과 번호·멘션 해제, 재시작 보존',()=>{
+ const store={}, f=leaderboard(store);
+ f.live('안녕','a','첫 번째'); f.live('안녕','b','두번째');
+ assert.match(f.live('!관리자추가 @첫 번째','main','dim5l'),/완료/);
+ assert.match(f.live('!방장추가 @첫 번째','main','dim5l'),/완료/);
+ assert.match(f.live('!방장추가 @두번째','a','첫 번째'),/대표 방장만/);
+ assert.match(f.live('!방장추가 @두번째','main','dim5l'),/완료/);
+ assert.match(f.live('!방장삭제 @두번째','a','첫 번째'),/대표 방장만/);
+ assert.match(f.live('!방장삭제 @dim5l','main','dim5l'),/변경할 수 없/);
+ const g=leaderboard(store);
+ assert.match(g.live('!방장목록','main','dim5l'),/1\. 첫 번째\n2\. 두번째/);
+ assert.match(g.live('!방장추가 @두번째','main','dim5l'),/확인할 수 없/);
+ assert.match(g.live('!관리자목록','b','두번째'),/없음/);
+ assert.match(g.live('!방장삭제 1','main','dim5l'),/첫 번째/);
+ assert.match(g.live('!리더보드추가 X GRIEF','a','첫 번째'),/관리자만/);
+ assert.match(g.live('!방장삭제 @두번째','main','dim5l'),/완료/);
+ assert.match(g.live('!관리자추가 @첫 번째','b','두번째'),/방장만/);
+});
+test('방장 추가 시 동명이인과 다른 방 차단',()=>{
+ const f=owned();
+ f.live('안녕','x','동일'); f.live('안녕','y','동일');
+ assert.match(f.live('!방장추가 @동일','owner','방장 닉'),/동명이인/);
+ f.values['android.conversationTitle']='다른방';
+ assert.match(f.live('!방장목록','owner','방장 닉'),/등록된 방/);
 });

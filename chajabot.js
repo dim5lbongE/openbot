@@ -1,7 +1,5 @@
 var OWNER_NICK = "dim5l"; // 따옴표 안에 방장 닉네임 입력 (공백과 대소문자 포함)
 var OWNER_ROOM = ""; // 선택 사항. 동명이인 방지용 카톡 알림 방 제목
-// 공동 방장 닉네임의 UTF-8 SHA-256. 빈 문자열이면 공동 방장 비활성화.
-var CO_OWNER_HASH = "a581de60eda03192dd26427bcdbc2593a2228686cf1e7c62e86a91550f739935";
 // 채자봇 레거시 API · 삼성 듀얼 메신저 전용. 기본 공간에서 실행하세요.
 
 function fetchLevels(page,source) {
@@ -160,7 +158,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL · 리더보드 v13.2 · 듀얼 전용 로드 완료");
+diag("한포 · AREDL · 리더보드 v14 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -342,7 +340,7 @@ function parseBoard(text,local) {
     var m=/^!리더보드(추가|삭제)?(?:[ \t]+(.*))?$/.exec(text);
     if (m) return {board:m[1]||"조회",args:m[2]||"",local:local};
     if (local && text==="!방장초기화") return {board:"방장초기화",local:true};
-    if (!local && (m=/^!(관리자신청|관리자추가|관리자등록|관리자목록|관리자삭제)(?: +(.+))?$/.exec(text)))
+    if (!local && (m=/^!(방장추가|방장삭제|방장목록|관리자신청|관리자추가|관리자등록|관리자목록|관리자삭제)(?: +(.+))?$/.exec(text)))
         return {board:m[1],args:m[2]||""};
 }
 function senderKey(item) {
@@ -365,18 +363,42 @@ function boardText(rows) {
 function boardSave(db,key,value) {
     if (!db.edit().putString(key,JSON.stringify(value)).commit()) throw Error("storage");
 }
-function matchesCoOwner(nick) {
-    if (!nick || !CO_OWNER_HASH) return false;
-    try {
-        var bytes=new java.lang.String(nick).getBytes("UTF-8");
-        var digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
-        var hex="";
-        for (var i=0;i<digest.length;i++) hex+=("0"+(digest[i]&255).toString(16)).slice(-2);
-        return hex===CO_OWNER_HASH;
-    } catch (ignored) { return false; }
-}
 function isBoardOwner(roles,id) {
-    return !!id && (roles.owner===id || (!!CO_OWNER_HASH && roles.coHash===CO_OWNER_HASH && roles.coOwner===id));
+    return !!id && (roles.owner===id || roles.coOwners.some(function(a){return a.id===id;}));
+}
+function manageOwners(db,roles,m) {
+    if (m.id!==roles.owner) return "대표 방장만 공동 방장을 관리할 수 있어요.";
+    var list=roles.coOwners, args=m.args;
+    if (m.board==="방장목록") {
+        return "대표 방장 · "+roles.nick+"\n공동 방장 · "+list.length+"명"+
+            list.map(function(a){return "\n"+a.number+". "+a.nick;}).join("");
+    }
+    var add=m.board==="방장추가", byNumber=!add && /^[1-9]\d*$/.test(args);
+    if (!byNumber) {
+        if (args.charAt(0)!=="@") return add?"예) !방장추가 @닉네임":"예) !방장삭제 @닉네임 또는 !방장삭제 1";
+        if (m.ambiguous) return "동명이인이 있어요. 닉네임을 구분해 주세요.";
+        if (!m.target) return "대상을 확인할 수 없어요. 이 방에서 한마디 보낸 뒤 다시 멘션해 주세요.";
+        if (m.target===roles.owner) return "대표 방장 권한은 변경할 수 없어요.";
+    }
+    var pos=-1;
+    for (var i=0;i<list.length;i++) {
+        if (byNumber?list[i].number===Number(args):list[i].id===m.target) pos=i;
+    }
+    if (add) {
+        if (pos>=0) return "이미 공동 방장이에요.";
+        var nick=clean(args.slice(1));
+        if (!nick || /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(nick)) return "닉네임을 확인해 주세요.";
+        roles.nextOwner=(roles.nextOwner||0)+1;
+        list.push({id:m.target,nick:nick,number:roles.nextOwner});
+        roles.admins=roles.admins.filter(function(a){return a.id!==m.target;});
+        boardSave(db,"roles11",roles);
+        for (var k in pendingAdmins) if (pendingAdmins[k].id===m.target) delete pendingAdmins[k];
+        return "공동 방장 추가 완료 · "+nick;
+    }
+    if (pos<0) return "공동 방장이 아니에요. !방장목록 에서 확인하세요.";
+    var removed=list.splice(pos,1)[0];
+    boardSave(db,"roles11",roles);
+    return "공동 방장 삭제 완료 · "+removed.nick;
 }
 function boardAction(m) {
     var db=Api.getContext().getSharedPreferences("openbot_board_v1",0);
@@ -407,13 +429,17 @@ function boardAction(m) {
             boardSave(db,"roles11",roles);
         }
         if (roles.owner && roles.room!==m.room) return "등록된 방에서만 관리할 수 있어요.";
-        if (roles.owner && roles.owner!==m.id && op!=="관리자신청" &&
-            (!roles.coOwner || roles.coHash!==CO_OWNER_HASH) && matchesCoOwner(m.nick)) {
-            roles.coOwner=m.id;
-            roles.coHash=CO_OWNER_HASH;
-            roles.admins=roles.admins.filter(function(a){return a.id!==m.id;});
-            boardSave(db,"roles11",roles);
+        if (!roles.coOwners) {
+            roles.coOwners=[];
+            if (roles.coOwner) {
+                roles.nextOwner=1;
+                roles.coOwners.push({id:roles.coOwner,nick:"기존 공동 방장",number:1});
+                delete roles.coOwner;
+                delete roles.coHash;
+                boardSave(db,"roles11",roles);
+            }
         }
+        if (op.indexOf("방장")===0) return manageOwners(db,roles,m);
         var owner=isBoardOwner(roles,m.id);
         var idx=roles.admins.map(function(a){return a.id;}).indexOf(m.id);
         if (op==="관리자신청") {
