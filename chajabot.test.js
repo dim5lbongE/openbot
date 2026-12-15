@@ -22,7 +22,7 @@ test('일반 답장 세션은 본계정, 복제, 미확인 모두 전송 금지'
 });
 test('일반 대화, 입장 문구, 도배 및 이전 명령 무응답',()=>{
   const {send,ctx,calls}=setup();
-  for(const t of ['안녕','닉님이 들어왔습니다.','!핑','!공지','!규칙','!도움말','!내정보','!하디 GRIEF','!하디삭제','!리더보드','GRIEF · #1',...Array(10).fill('금지어')])
+  for(const t of ['안녕','닉님이 들어왔습니다.','!핑','!공지','!규칙','!도움말','!내정보','!하디 GRIEF','!하디삭제','GRIEF · #1',...Array(10).fill('금지어')])
     assert.equal(send(t),undefined);
   assert.deepEqual(calls,[]);
   assert.match(send('!GRIEF순위'),/#1/);
@@ -202,4 +202,67 @@ test('빈 응답과 연결 오류는 정상 저장본을 덮어쓰지 않음',()
  assert.equal(ctx.levelRank('X')[0].rank,1);d.advance(2);
  ctx.fetchLevels=()=>{throw Error('offline')};
  assert.equal(ctx.levelRank('X')[0].rank,1);assert.equal(d.boot().levelRank('X')[0].rank,1);
+});
+
+function leaderboard(store={}) {
+ const f=notification(), {ctx,n}=f;
+ ctx.Api={getContext:()=>({getSharedPreferences:()=>({
+   getString:(k,d)=>store[k]??d,edit:()=>({putString:(k,v)=>({commit(){store[k]=v;return true}})})
+ })})};
+ ctx.java.util={UUID:{randomUUID:()=>'abcdef12-abcd'}};
+ f.live=(msg,id)=>{
+   const before=f.sent.length;
+   n.extras.getParcelableArray=()=>[{getLong:()=>ctx.loadedAt,getCharSequence:()=>msg,
+     getParcelable:()=>id?{getKey:()=>id,getName:()=>'같은닉'}:null}];
+   f.post();
+   return f.sent[before];
+ };
+ return f;
+}
+test('디버그 관리와 재시작 후 일반 조회, 닉네임 수정 및 삭제',()=>{
+ const store={}, f=leaderboard(store);
+ assert.match(f.send('!리더보드'),/없어요/);
+ assert.match(f.send('!리더보드추가 "첫 닉" Tidal Wave'),/#7/);
+ assert.match(f.send('!리더보드추가 "첫 닉" GRIEF'),/수정/);
+ const g=leaderboard(store);
+ assert.match(g.live('!리더보드'),/1위 첫 닉 · GRIEF \(#1\)$/);
+ assert.deepEqual(g.calls,[]);
+ assert.match(g.send('!리더보드삭제 "첫 닉"'),/삭제 완료/);
+ assert.match(g.send('!리더보드'),/없어요/);
+});
+test('듀얼 관리자는 로컬 승인 필수, 동일 닉과 식별 불가 알림 차단',()=>{
+ const f=leaderboard(), add='!리더보드추가 A GRIEF';
+ assert.equal(f.live('!관리자등록 abcdef12','a'),undefined);
+ assert.match(f.live('!관리자신청','a'),/abcdef12/);
+ assert.match(f.live(add,'b'),/관리자만/);
+ assert.match(f.live(add),/식별/);
+ assert.deepEqual(f.calls,[]);
+ assert.match(f.send('!관리자등록 abcdef12'),/완료/);
+ assert.match(f.send('!관리자등록 abcdef12'),/확인/);
+ assert.match(f.live(add,'a'),/등록 완료/);
+ assert.match(f.live('!리더보드삭제 A','b'),/관리자만/);
+ assert.match(f.live('!리더보드삭제 A','a'),/삭제 완료/);
+ f.send('!관리자초기화');
+ assert.match(f.live('!리더보드추가 B GRIEF','a'),/관리자만/);
+});
+test('한포 TOP 15 정렬, 컷 교체, 동점과 16위 거절',()=>{
+ const f=leaderboard();
+ f.ctx.levelRank=(name,s)=>{assert.equal(s,'한포');return [{name,rank:+name}]};
+ for(let i=16;i>=2;i--) f.send('!리더보드추가 P'+i+' '+i);
+ assert.match(f.send('!리더보드추가 늦음 16'),/등록하지/);
+ assert.match(f.send('!리더보드추가 P1 1'),/제외 · P16/);
+ const rows=f.send('!리더보드').split('\n');
+ assert.equal(rows.length,16);
+ for(let i=1;i<=15;i++) assert.equal(rows[i],i+'위 P'+i+' · '+i+' (#'+i+')');
+});
+test('동명 맵 선택과 실패 시 기존 기록 보존',()=>{
+ const f=leaderboard(), add='!리더보드추가 A same';
+ f.ctx.levelRank=()=>[1,2].map(rank=>({rank,name:'Same',publisher:'P'+rank}));
+ assert.match(f.send(add),/P1[\s\S]*P2/);
+ assert.match(f.send(add+' #2'),/#2/);
+ for(const fn of [()=>[],()=>{throw Error()},()=>Object.assign([{rank:1,name:'Same'}],{oldMinutes:32})]){
+   f.ctx.levelRank=fn;
+   f.send(add);
+   assert.match(f.send('!리더보드'),/#2/);
+ }
 });

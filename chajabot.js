@@ -156,7 +156,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL v9 · 듀얼 전용 로드 완료");
+diag("한포 · AREDL · 리더보드 v10 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -216,11 +216,12 @@ function noticeCommand(sbn) {
     var body=command(item ? item.getCharSequence("text") : b.getCharSequence("android.text"));
     if (!item && title===room && (group || conversation || sub)) body=body.replace(/^[^:\n]{1,60}:\s+(?=[!！])/,"");
     body=command(body);
-    var match=parseRank(body);
+    var match=parseBoard(body,false) || parseRank(body);
+    if (match && match.board) match.id=senderKey(item);
     if (!match) return;
-    var key=JSON.stringify([room,body]);
+    var key=JSON.stringify([room,body,match.id]);
     var channel=typeof sbn.getKey==="function" ? String(sbn.getKey()) : room;
-    var stampKey=JSON.stringify([channel,body]);
+    var stampKey=JSON.stringify([channel,body,match.id]);
     var stamp=Number(item ? item.getLong("time",0) : sbn.getPostTime());
     var now=Date.now();
     if (!stamp || stamp<loadedAt || stamp<=stamps[stampKey] || now-stamp>30000 || stamp>now+5000) return;
@@ -274,7 +275,7 @@ function answer(replier, text) {
 
 function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMultiChat) {
     if (!msg) return;
-    var text=command(msg), match=parseRank(text);
+    var text=command(msg), match=parseBoard(text,true) || parseRank(text);
     if (!match) return;
     // Ordinary replier sessions can be keyed by room name. Never use one
     // for live chats, even when the parser says isMultiChat=true.
@@ -285,7 +286,108 @@ function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMult
     }
 }
 
+// One shared leaderboard per installation. Only local debug can grant access.
+var boardLock=makeLock(), pendingAdmins={};
+function parseBoard(text,local) {
+    var m=/^!리더보드(추가|삭제)?(?:[ \t]+(.*))?$/.exec(text);
+    if (m) return {board:m[1]||"조회",args:m[2]||"",local:local};
+    if (!local && text==="!관리자신청") return {board:"신청"};
+    if (local && (m=/^!관리자(등록|초기화)(?: +(\S+))?$/.exec(text)))
+        return {board:m[1],args:m[2]||"",local:true};
+}
+function senderKey(item) {
+    try {
+        var person=item && item.getParcelable("sender_person");
+        var id=person && clean(person.getKey());
+        if (id && id!==clean(person.getName()) && !/^(0|-1|null|undefined)$/.test(id)) return id;
+    } catch (ignored) {}
+    return "";
+}
+function boardText(rows) {
+    var lines=["🏆 리더보드 TOP 15 · 등록 당시 한포"];
+    if (!rows.length) lines.push("등록된 기록이 없어요.");
+    for (var i=0;i<rows.length;i++) {
+        var r=rows[i];
+        lines.push((i+1)+"위 "+r.nick+" · "+r.name+" (#"+r.rank+")");
+    }
+    return lines.join("\n");
+}
+function boardSave(db,key,value) {
+    if (!db.edit().putString(key,JSON.stringify(value)).commit()) throw Error("storage");
+}
+function boardAction(m) {
+    var db=Api.getContext().getSharedPreferences("openbot_board_v1",0);
+    var op=m.board, args=m.args, now=Date.now();
+    var rows=JSON.parse(String(db.getString("rows","[]")));
+    if (!Array.isArray(rows)) throw Error("rows");
+    if (op==="조회") return boardText(rows);
+    var admins=JSON.parse(String(db.getString("admins","[]")));
+    if (!Array.isArray(admins)) throw Error("admins");
+    if (m.local && op==="초기화" && !args) {
+        boardSave(db,"admins",[]);
+        pendingAdmins={};
+        return "관리자 권한을 모두 해제했어요. 기록은 유지돼요.";
+    }
+    for (var p in pendingAdmins) if (pendingAdmins[p].until<=now) delete pendingAdmins[p];
+    if (m.local && op==="등록") {
+        var entry=/^[0-9a-f]{8}$/.test(args) && pendingAdmins[args];
+        if (!entry) return "신청번호를 확인하세요. 유효 시간은 5분이에요.";
+        if (admins.indexOf(entry.id)<0) admins.push(entry.id);
+        boardSave(db,"admins",admins);
+        delete pendingAdmins[args];
+        return "관리자 등록 완료";
+    }
+    if (!m.local && !m.id) return "보낸 사람을 식별할 수 없어요. 봇 폰의 디버깅룸에서 관리하세요.";
+    if (op==="신청") {
+        if (admins.indexOf(m.id)>=0) return "이미 등록된 관리자예요.";
+        var code=String(java.util.UUID.randomUUID()).slice(0,8);
+        if (pendingAdmins[code]) return "잠시 후 다시 신청하세요.";
+        pendingAdmins[code]={id:m.id,until:now+300000};
+        return "관리자 신청번호 "+code+" · 봇 폰에서 5분 안에 승인해야 해요.";
+    }
+    if (!m.local && admins.indexOf(m.id)<0) return "등록된 관리자만 변경할 수 있어요.";
+    var parts=/^(?:"([^"]+)"|([^"\s]+))(?:[ \t]+(.+))?$/.exec(args);
+    var nick=parts && clean(parts[1]||parts[2]), name=parts && clean(parts[3]);
+    if (!nick || nick.length>30 || /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(args) ||
+        (op==="삭제"?name:!name || name.length>120))
+        return op==="삭제"?"예) !리더보드삭제 닉네임":'예) !리더보드추가 "닉 네임" Tidal Wave';
+    var pos=-1;
+    for (var i=0;i<rows.length;i++) if (rows[i].nick.toLowerCase()===nick.toLowerCase()) pos=i;
+    if (op==="삭제") {
+        if (pos<0) return "등록되지 않은 닉네임이에요.";
+        rows.splice(pos,1);
+        boardSave(db,"rows",rows);
+        return nick+" 기록 삭제 완료";
+    }
+    var choice=/^(.+?)\s+#(\d+)$/.exec(name), matches;
+    try { matches=levelRank(choice?choice[1]:name,"한포"); }
+    catch (err) { return "한포 조회 실패 · 기록을 변경하지 않았어요."; }
+    if (matches.oldMinutes!=null) return "한포 갱신 실패 · 최신 목록으로 다시 시도하세요.";
+    if (choice) matches=matches.filter(function(x){return x.rank===Number(choice[2]);});
+    if (!matches.length) return "한포에서 맵과 순위를 확인할 수 없어요.";
+    if (matches.length>1) return formatLevels(name,matches,"한포")+"\n맵 이름 뒤에 순위를 붙이세요. 예) "+name+" #"+matches[0].rank;
+    var level=matches[0], row={nick:nick,name:level.name,rank:level.rank};
+    if (pos>=0) rows.splice(pos,1);
+    var at=0;
+    while (at<rows.length && rows[at].rank<=row.rank) at++;
+    rows.splice(at,0,row);
+    if (at>=15) return "15위 밖이라 등록하지 않았어요.";
+    var removed=rows.length>15?rows.pop():null;
+    boardSave(db,"rows",rows);
+    return (pos>=0?"수정":"등록")+" 완료 · "+(at+1)+"위 "+nick+" · "+row.name+" (#"+row.rank+")"+
+        (removed?"\n15위 밖으로 제외 · "+removed.nick:"");
+}
+function boardReply(m,replier) {
+    var result;
+    if (boardLock) boardLock.lock();
+    try { result=boardAction(m); }
+    catch (e) { result="리더보드 처리 실패 · 앱 저장소와 권한을 확인하세요."; }
+    finally { if (boardLock) boardLock.unlock(); }
+    answer(replier,result);
+}
+
 function rankReply(match, replier) {
+    if (match.board) return boardReply(match,replier);
     if (match.help) return answer(replier,"예) !순위100 · !GRIEF순위 · !GRIEF한포 · !GRIEFAREDL");
     var name=match.name;
     if (match.position!=null) {
