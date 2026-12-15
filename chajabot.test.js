@@ -290,6 +290,7 @@ test('동명 맵 선택과 실패 시 기존 기록 보존',()=>{
 
 test('코드 닉네임 최초 연결, 동명이인 거부, 방 조건과 설정 변경',()=>{
  const f=leaderboard();
+ f.ctx.OWNER_NICK='';
  assert.match(f.live('!관리자목록','empty'),/OWNER_NICK/);
  f.ctx.OWNER_NICK='Boss'; f.ctx.OWNER_ROOM='방';
  assert.match(f.live('!관리자목록','other','boss'),/방장만/);
@@ -302,4 +303,26 @@ test('코드 닉네임 최초 연결, 동명이인 거부, 방 조건과 설정 
  f.ctx.OWNER_NICK='Next';
  assert.match(f.live('!관리자삭제 abcdef12','x','Boss'),/방장만/);
  assert.match(f.live('!관리자목록','next','Next'),/없음/);
+});
+test('순위봇 멘션으로 즉시 부여·취소, 공백 닉네임과 권한 검사',()=>{
+ const f=leaderboard();
+ assert.equal(f.live('안녕','a','두 글자'),undefined);
+ assert.match(f.live('!관리자추가 @두 글자','b','일반'),/방장만/);
+ assert.match(f.live('!관리자추가 @두 글자','owner','순위봇'),/추가 완료/);
+ assert.match(f.live('!리더보드추가 A GRIEF','a','새닉'),/등록 완료/);
+ assert.match(f.live('!관리자삭제 @새닉','owner','순위봇'),/삭제 완료/);
+ assert.match(f.live('!리더보드삭제 A','a','새닉'),/관리자만/);
+});
+test('멘션 대상 미확인, 동명이인, 다른 방과 시간 만료는 승인하지 않음',()=>{
+ const f=leaderboard();
+ f.values['android.conversationTitle']='옆방';
+ f.live('안녕','x','타인');
+ f.values['android.conversationTitle']='방';
+ assert.match(f.live('!관리자추가 @타인','o','순위봇'),/확인할 수 없/);
+ f.live('안녕','a','동명'); f.live('안녕','b','동명');
+ assert.match(f.live('!관리자추가 @동명','o','순위봇'),/동명이인/);
+ f.live('안녕','c','옛날');
+ f.ctx.observed.forEach(x=>x.time=0);
+ assert.match(f.live('!관리자추가 @옛날','o','순위봇'),/확인할 수 없/);
+ assert.match(f.live('!관리자목록','o','순위봇'),/없음/);
 });

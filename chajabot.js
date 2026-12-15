@@ -1,4 +1,4 @@
-var OWNER_NICK = ""; // 따옴표 안에 방장 닉네임 입력 (공백과 대소문자 포함)
+var OWNER_NICK = "순위봇"; // 따옴표 안에 방장 닉네임 입력 (공백과 대소문자 포함)
 var OWNER_ROOM = ""; // 선택 사항. 동명이인 방지용 카톡 알림 방 제목
 // 채자봇 레거시 API · 삼성 듀얼 메신저 전용. 기본 공간에서 실행하세요.
 
@@ -158,7 +158,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL · 리더보드 v12 · 듀얼 전용 로드 완료");
+diag("한포 · AREDL · 리더보드 v13 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -205,6 +205,42 @@ function findButton(n, sdk, sbn) {
     }
     return null;
 }
+// Only retain recent group sender identities in memory. Notification text
+// does not prove which Kakao account the mention points to.
+var observed=[], observedLock=makeLock();
+function observeSenders(items,scope,match) {
+    var now=Date.now(), cutoff=now-30*60000;
+    if (observedLock) observedLock.lock();
+    try {
+        observed=observed.filter(function(x){return x.time>=cutoff;});
+        for (var i=0;i<items.length;i++) {
+            try {
+                var it=items[i], time=Number(it.getLong("time",0));
+                if (!(time>=cutoff && time<=now+5000)) continue;
+                var nick=clean(it.getParcelable("sender_person").getName()), id=senderKey(it);
+                if (!nick) continue;
+                var found=false;
+                for (var j=0;j<observed.length;j++) {
+                    var x=observed[j];
+                    if (x.room===scope && x.id===id && x.nick===nick) {
+                        x.time=Math.max(x.time,time);
+                        found=true;
+                        break;
+                    }
+                }
+                if (!found) observed.push({room:scope,nick:nick,id:id,time:time});
+            } catch (ignored) {}
+        }
+        if (match && match.args && match.args.charAt(0)==="@") {
+            var name=clean(match.args.slice(1));
+            var hits=observed.filter(function(x){return x.room===scope && x.nick===name;});
+            if (hits.length===1 && hits[0].id && !observed.some(function(other){
+                return other.room===scope && other.id===hits[0].id && other.nick!==name && other.time>hits[0].time;
+            })) match.target=hits[0].id;
+            else if (hits.length>1) match.ambiguous=true;
+        }
+    } finally { if (observedLock) observedLock.unlock(); }
+}
 function noticeCommand(sbn) {
     var n=sbn.getNotification(), b=n && n.extras;
     if (!b || (n.flags & 514)!==0) return;
@@ -219,13 +255,16 @@ function noticeCommand(sbn) {
     if (!item && title===room && (group || conversation || sub)) body=body.replace(/^[^:\n]{1,60}:\s+(?=[!！])/,"");
     body=command(body);
     var match=parseBoard(body,false) || parseRank(body);
+    var shortcut="";
+    try { shortcut=clean(n.getShortcutId()); } catch (ignored) {}
+    var scope=shortcut?"id:"+shortcut:conversation?"title:"+conversation:"";
+    if (items && scope && (group || conversation) && (!OWNER_ROOM || conversation===OWNER_ROOM.trim()))
+        observeSenders(items,scope,match);
     if (match && match.board) {
         match.id=senderKey(item);
         match.title=conversation;
         try { match.nick=clean(item.getParcelable("sender_person").getName()); } catch (ignored) {}
-        var shortcut="";
-        try { shortcut=clean(n.getShortcutId()); } catch (ignored) {}
-        match.room=shortcut?"id:"+shortcut:conversation?"title:"+conversation:"";
+        match.room=scope;
     }
     if (!match) return;
     var key=JSON.stringify([room,body,match.id]);
@@ -301,7 +340,7 @@ function parseBoard(text,local) {
     var m=/^!리더보드(추가|삭제)?(?:[ \t]+(.*))?$/.exec(text);
     if (m) return {board:m[1]||"조회",args:m[2]||"",local:local};
     if (local && text==="!방장초기화") return {board:"방장초기화",local:true};
-    if (!local && (m=/^!(관리자신청|관리자추가|관리자등록|관리자목록|관리자삭제)(?: +(\S+))?$/.exec(text)))
+    if (!local && (m=/^!(관리자신청|관리자추가|관리자등록|관리자목록|관리자삭제)(?: +(.+))?$/.exec(text)))
         return {board:m[1],args:m[2]||""};
 }
 function senderKey(item) {
@@ -366,6 +405,24 @@ function boardAction(m) {
         if (op.indexOf("관리자")===0) {
             if (!owner) return "등록된 방장만 관리자를 변경할 수 있어요.";
             if (op==="관리자목록") return "관리자 번호 · "+(roles.admins.map(function(a){return a.code;}).join(", ") || "없음");
+            if (args.charAt(0)==="@") {
+                if (m.ambiguous) return "동명이인이 있어요. 신청번호로 추가하거나 관리자 번호로 삭제하세요.";
+                if (!m.target) return "대상을 확인할 수 없어요. 이 방에서 한마디 보낸 뒤 다시 멘션해 주세요.";
+                if (m.target===roles.owner) return "방장은 이미 관리 권한이 있어요.";
+                var existing=roles.admins.filter(function(a){return a.id===m.target;});
+                if (op==="관리자삭제") {
+                    if (!existing.length) return "등록된 관리자가 아니에요.";
+                    args=existing[0].code;
+                } else {
+                    if (existing.length) return "이미 등록된 관리자예요.";
+                    var number=String(java.util.UUID.randomUUID()).slice(0,8);
+                    if (pendingAdmins[number] || roles.admins.some(function(a){return a.code===number;})) return "다시 시도하세요.";
+                    roles.admins.push({id:m.target,code:number});
+                    boardSave(db,"roles11",roles);
+                    for (var key in pendingAdmins) if (pendingAdmins[key].id===m.target) delete pendingAdmins[key];
+                    return "관리자 추가 완료 · "+args+" ("+number+")";
+                }
+            }
             if (op==="관리자삭제") {
                 var left=roles.admins.filter(function(a){return a.code!==args;});
                 if (left.length===roles.admins.length) return "!관리자목록 에서 번호를 확인하세요.";
@@ -375,6 +432,7 @@ function boardAction(m) {
             }
             var entry=/^[0-9a-f]{8}$/.test(args) && pendingAdmins[args];
             if (!entry || entry.role!=="관리자신청" || entry.room!==m.room) return "관리자 신청번호를 확인하세요. 유효 시간은 5분이에요.";
+            if (roles.admins.some(function(a){return a.id===entry.id;})) return "이미 등록된 관리자예요.";
             roles.admins.push({id:entry.id,code:args});
             boardSave(db,"roles11",roles);
             delete pendingAdmins[args];
