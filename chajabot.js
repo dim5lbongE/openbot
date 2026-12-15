@@ -1,3 +1,5 @@
+var OWNER_NICK = ""; // 따옴표 안에 방장 닉네임 입력 (공백과 대소문자 포함)
+var OWNER_ROOM = ""; // 선택 사항. 동명이인 방지용 카톡 알림 방 제목
 // 채자봇 레거시 API · 삼성 듀얼 메신저 전용. 기본 공간에서 실행하세요.
 
 function fetchLevels(page,source) {
@@ -156,7 +158,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL · 리더보드 v11 · 듀얼 전용 로드 완료");
+diag("한포 · AREDL · 리더보드 v12 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -219,6 +221,8 @@ function noticeCommand(sbn) {
     var match=parseBoard(body,false) || parseRank(body);
     if (match && match.board) {
         match.id=senderKey(item);
+        match.title=conversation;
+        try { match.nick=clean(item.getParcelable("sender_person").getName()); } catch (ignored) {}
         var shortcut="";
         try { shortcut=clean(n.getShortcutId()); } catch (ignored) {}
         match.room=shortcut?"id:"+shortcut:conversation?"title:"+conversation:"";
@@ -291,14 +295,13 @@ function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMult
     }
 }
 
-// One shared leaderboard per installation. Local debug binds one owner, who delegates editing.
+// One shared leaderboard per installation. The configured nickname binds one owner, who delegates editing.
 var boardLock=makeLock(), pendingAdmins={};
 function parseBoard(text,local) {
     var m=/^!리더보드(추가|삭제)?(?:[ \t]+(.*))?$/.exec(text);
     if (m) return {board:m[1]||"조회",args:m[2]||"",local:local};
-    if (local && (m=/^!(방장등록|방장초기화)(?: +(\S+))?$/.exec(text)))
-        return {board:m[1],args:m[2]||"",local:true};
-    if (!local && (m=/^!(방장신청|관리자신청|관리자추가|관리자등록|관리자목록|관리자삭제)(?: +(\S+))?$/.exec(text)))
+    if (local && text==="!방장초기화") return {board:"방장초기화",local:true};
+    if (!local && (m=/^!(관리자신청|관리자추가|관리자등록|관리자목록|관리자삭제)(?: +(\S+))?$/.exec(text)))
         return {board:m[1],args:m[2]||""};
 }
 function senderKey(item) {
@@ -335,29 +338,30 @@ function boardAction(m) {
         pendingAdmins={};
         return "방장과 관리자 권한을 초기화했어요. 기록은 유지돼요.";
     }
-    if (m.local && op==="방장등록") {
-        if (roles.owner) return "방장이 이미 등록돼 있어요.";
-        var ownerRequest=/^[0-9a-f]{8}$/.test(args) && pendingAdmins[args];
-        if (!ownerRequest || ownerRequest.role!=="방장신청") return "방장 신청번호를 확인하세요.";
-        boardSave(db,"roles11",{owner:ownerRequest.id,room:ownerRequest.room,admins:[]});
-        pendingAdmins={};
-        return "방장 등록 완료";
-    }
     if (!m.local) {
+        var nickSetting=String(OWNER_NICK).trim(), roomSetting=String(OWNER_ROOM).trim();
+        if (!nickSetting) return "봇 코드 첫 줄에 OWNER_NICK을 입력하세요.";
         if (!m.id || !m.room) return "방 또는 보낸 사람을 식별할 수 없어요. 봇 폰의 디버깅룸에서 기록을 관리하세요.";
+        if (roomSetting && roomSetting!==m.title) return "지정된 방에서만 관리할 수 있어요.";
+        if (roles.owner && (roles.nick!==nickSetting || roles.title!==roomSetting)) {
+            roles={admins:[]};
+            boardSave(db,"roles11",roles);
+        }
+        // Bind once on an owner command. Never grant access on nickname alone afterwards.
+        if (!roles.owner && m.nick===nickSetting && op!=="관리자신청") {
+            roles={owner:m.id,room:m.room,nick:nickSetting,title:roomSetting,admins:[]};
+            boardSave(db,"roles11",roles);
+        }
         if (roles.owner && roles.room!==m.room) return "등록된 방에서만 관리할 수 있어요.";
         var owner=roles.owner===m.id;
         var idx=roles.admins.map(function(a){return a.id;}).indexOf(m.id);
-        if (op==="방장신청" || op==="관리자신청") {
-            if (op==="방장신청" && roles.owner) return "방장이 이미 등록돼 있어요.";
-            if (op==="관리자신청" && !roles.owner) return "먼저 방장을 등록하세요.";
+        if (op==="관리자신청") {
             if (owner || idx>=0) return "이미 관리 권한이 있어요.";
             var code=String(java.util.UUID.randomUUID()).slice(0,8);
             if (pendingAdmins[code] || roles.admins.some(function(a){return a.code===code;})) return "다시 신청하세요.";
             for (var k in pendingAdmins) if (pendingAdmins[k].id===m.id && pendingAdmins[k].room===m.room) delete pendingAdmins[k];
             pendingAdmins[code]={id:m.id,room:m.room,role:op,until:now+300000};
-            return op==="방장신청"?"봇 폰 디버깅룸에서 5분 안에 !방장등록 "+code:
-                "방장이 이 방에서 5분 안에 !관리자추가 "+code;
+            return "방장이 이 방에서 5분 안에 !관리자추가 "+code;
         }
         if (op.indexOf("관리자")===0) {
             if (!owner) return "등록된 방장만 관리자를 변경할 수 있어요.";

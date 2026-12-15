@@ -210,10 +210,10 @@ function leaderboard(store={}) {
    getString:(k,d)=>store[k]??d,edit:()=>({putString:(k,v)=>({commit(){store[k]=v;return true}})})
  })})};
  ctx.java.util={UUID:{randomUUID:()=>'abcdef12-abcd'}};
- f.live=(msg,id)=>{
+ f.live=(msg,id,nick="같은닉")=>{
    const before=f.sent.length;
    n.extras.getParcelableArray=()=>[{getLong:()=>ctx.loadedAt,getCharSequence:()=>msg,
-     getParcelable:()=>id?{getKey:()=>id,getName:()=>'같은닉'}:null}];
+     getParcelable:()=>id?{getKey:()=>id,getName:()=>nick}:null}];
    f.post();
    return f.sent[before];
  };
@@ -232,11 +232,10 @@ test('디버그 관리와 재시작 후 일반 조회, 닉네임 수정 및 삭�
 });
 function owned(){
  const f=leaderboard({admins:'["old"]'});
- let n=0;
+ f.ctx.OWNER_NICK='방장 닉';
+ let n=1;
  f.ctx.java.util.UUID.randomUUID=()=>String(++n).padStart(8,'0');
- assert.match(f.live('!방장신청','owner'),/00000001/);
- assert.equal(f.live('!방장등록 00000001','owner'),undefined);
- assert.match(f.send('!방장등록 00000001'),/완료/);
+ assert.match(f.live('!리더보드삭제 없는닉','owner','방장 닉'),/등록되지/);
  return f;
 }
 test('방장만 관리자 승인·해제 가능, 로컬 관리자 직접 등록 금지',()=>{
@@ -287,4 +286,20 @@ test('동명 맵 선택과 실패 시 기존 기록 보존',()=>{
    f.send(add);
    assert.match(f.send('!리더보드'),/#2/);
  }
+});
+
+test('코드 닉네임 최초 연결, 동명이인 거부, 방 조건과 설정 변경',()=>{
+ const f=leaderboard();
+ assert.match(f.live('!관리자목록','empty'),/OWNER_NICK/);
+ f.ctx.OWNER_NICK='Boss'; f.ctx.OWNER_ROOM='방';
+ assert.match(f.live('!관리자목록','other','boss'),/방장만/);
+ f.values['android.conversationTitle']='다른방';
+ assert.match(f.live('!관리자목록','wrong','Boss'),/지정된 방/);
+ f.values['android.conversationTitle']='방';
+ assert.match(f.live('!관리자신청','a'),/abcdef12/);
+ assert.match(f.live('!관리자추가 abcdef12','x','Boss'),/완료/);
+ assert.match(f.live('!관리자목록','copy','Boss'),/방장만/);
+ f.ctx.OWNER_NICK='Next';
+ assert.match(f.live('!관리자삭제 abcdef12','x','Boss'),/방장만/);
+ assert.match(f.live('!관리자목록','next','Next'),/없음/);
 });
