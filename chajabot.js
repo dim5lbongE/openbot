@@ -156,7 +156,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL · 리더보드 v10 · 듀얼 전용 로드 완료");
+diag("한포 · AREDL · 리더보드 v11 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -217,7 +217,12 @@ function noticeCommand(sbn) {
     if (!item && title===room && (group || conversation || sub)) body=body.replace(/^[^:\n]{1,60}:\s+(?=[!！])/,"");
     body=command(body);
     var match=parseBoard(body,false) || parseRank(body);
-    if (match && match.board) match.id=senderKey(item);
+    if (match && match.board) {
+        match.id=senderKey(item);
+        var shortcut="";
+        try { shortcut=clean(n.getShortcutId()); } catch (ignored) {}
+        match.room=shortcut?"id:"+shortcut:conversation?"title:"+conversation:"";
+    }
     if (!match) return;
     var key=JSON.stringify([room,body,match.id]);
     var channel=typeof sbn.getKey==="function" ? String(sbn.getKey()) : room;
@@ -286,14 +291,15 @@ function response(room,msg,sender,isGroupChat,replier,imageDB,packageName,isMult
     }
 }
 
-// One shared leaderboard per installation. Only local debug can grant access.
+// One shared leaderboard per installation. Local debug binds one owner, who delegates editing.
 var boardLock=makeLock(), pendingAdmins={};
 function parseBoard(text,local) {
     var m=/^!리더보드(추가|삭제)?(?:[ \t]+(.*))?$/.exec(text);
     if (m) return {board:m[1]||"조회",args:m[2]||"",local:local};
-    if (!local && text==="!관리자신청") return {board:"신청"};
-    if (local && (m=/^!관리자(등록|초기화)(?: +(\S+))?$/.exec(text)))
+    if (local && (m=/^!(방장등록|방장초기화)(?: +(\S+))?$/.exec(text)))
         return {board:m[1],args:m[2]||"",local:true};
+    if (!local && (m=/^!(방장신청|관리자신청|관리자추가|관리자등록|관리자목록|관리자삭제)(?: +(\S+))?$/.exec(text)))
+        return {board:m[1],args:m[2]||""};
 }
 function senderKey(item) {
     try {
@@ -321,31 +327,57 @@ function boardAction(m) {
     var rows=JSON.parse(String(db.getString("rows","[]")));
     if (!Array.isArray(rows)) throw Error("rows");
     if (op==="조회") return boardText(rows);
-    var admins=JSON.parse(String(db.getString("admins","[]")));
-    if (!Array.isArray(admins)) throw Error("admins");
-    if (m.local && op==="초기화" && !args) {
-        boardSave(db,"admins",[]);
-        pendingAdmins={};
-        return "관리자 권한을 모두 해제했어요. 기록은 유지돼요.";
-    }
+    var roles=JSON.parse(String(db.getString("roles11",'{"admins":[]}')));
+    if (!roles || !Array.isArray(roles.admins)) throw Error("roles");
     for (var p in pendingAdmins) if (pendingAdmins[p].until<=now) delete pendingAdmins[p];
-    if (m.local && op==="등록") {
-        var entry=/^[0-9a-f]{8}$/.test(args) && pendingAdmins[args];
-        if (!entry) return "신청번호를 확인하세요. 유효 시간은 5분이에요.";
-        if (admins.indexOf(entry.id)<0) admins.push(entry.id);
-        boardSave(db,"admins",admins);
-        delete pendingAdmins[args];
-        return "관리자 등록 완료";
+    if (m.local && op==="방장초기화") {
+        boardSave(db,"roles11",{admins:[]});
+        pendingAdmins={};
+        return "방장과 관리자 권한을 초기화했어요. 기록은 유지돼요.";
     }
-    if (!m.local && !m.id) return "보낸 사람을 식별할 수 없어요. 봇 폰의 디버깅룸에서 관리하세요.";
-    if (op==="신청") {
-        if (admins.indexOf(m.id)>=0) return "이미 등록된 관리자예요.";
-        var code=String(java.util.UUID.randomUUID()).slice(0,8);
-        if (pendingAdmins[code]) return "잠시 후 다시 신청하세요.";
-        pendingAdmins[code]={id:m.id,until:now+300000};
-        return "관리자 신청번호 "+code+" · 봇 폰에서 5분 안에 승인해야 해요.";
+    if (m.local && op==="방장등록") {
+        if (roles.owner) return "방장이 이미 등록돼 있어요.";
+        var ownerRequest=/^[0-9a-f]{8}$/.test(args) && pendingAdmins[args];
+        if (!ownerRequest || ownerRequest.role!=="방장신청") return "방장 신청번호를 확인하세요.";
+        boardSave(db,"roles11",{owner:ownerRequest.id,room:ownerRequest.room,admins:[]});
+        pendingAdmins={};
+        return "방장 등록 완료";
     }
-    if (!m.local && admins.indexOf(m.id)<0) return "등록된 관리자만 변경할 수 있어요.";
+    if (!m.local) {
+        if (!m.id || !m.room) return "방 또는 보낸 사람을 식별할 수 없어요. 봇 폰의 디버깅룸에서 기록을 관리하세요.";
+        if (roles.owner && roles.room!==m.room) return "등록된 방에서만 관리할 수 있어요.";
+        var owner=roles.owner===m.id;
+        var idx=roles.admins.map(function(a){return a.id;}).indexOf(m.id);
+        if (op==="방장신청" || op==="관리자신청") {
+            if (op==="방장신청" && roles.owner) return "방장이 이미 등록돼 있어요.";
+            if (op==="관리자신청" && !roles.owner) return "먼저 방장을 등록하세요.";
+            if (owner || idx>=0) return "이미 관리 권한이 있어요.";
+            var code=String(java.util.UUID.randomUUID()).slice(0,8);
+            if (pendingAdmins[code] || roles.admins.some(function(a){return a.code===code;})) return "다시 신청하세요.";
+            for (var k in pendingAdmins) if (pendingAdmins[k].id===m.id && pendingAdmins[k].room===m.room) delete pendingAdmins[k];
+            pendingAdmins[code]={id:m.id,room:m.room,role:op,until:now+300000};
+            return op==="방장신청"?"봇 폰 디버깅룸에서 5분 안에 !방장등록 "+code:
+                "방장이 이 방에서 5분 안에 !관리자추가 "+code;
+        }
+        if (op.indexOf("관리자")===0) {
+            if (!owner) return "등록된 방장만 관리자를 변경할 수 있어요.";
+            if (op==="관리자목록") return "관리자 번호 · "+(roles.admins.map(function(a){return a.code;}).join(", ") || "없음");
+            if (op==="관리자삭제") {
+                var left=roles.admins.filter(function(a){return a.code!==args;});
+                if (left.length===roles.admins.length) return "!관리자목록 에서 번호를 확인하세요.";
+                roles.admins=left;
+                boardSave(db,"roles11",roles);
+                return "관리자 삭제 완료";
+            }
+            var entry=/^[0-9a-f]{8}$/.test(args) && pendingAdmins[args];
+            if (!entry || entry.role!=="관리자신청" || entry.room!==m.room) return "관리자 신청번호를 확인하세요. 유효 시간은 5분이에요.";
+            roles.admins.push({id:entry.id,code:args});
+            boardSave(db,"roles11",roles);
+            delete pendingAdmins[args];
+            return "관리자 추가 완료 · "+args;
+        }
+        if (!owner && idx<0) return "등록된 방장과 관리자만 변경할 수 있어요.";
+    }
     var parts=/^(?:"([^"]+)"|([^"\s]+))(?:[ \t]+(.+))?$/.exec(args);
     var nick=parts && clean(parts[1]||parts[2]), name=parts && clean(parts[3]);
     if (!nick || nick.length>30 || /[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(args) ||

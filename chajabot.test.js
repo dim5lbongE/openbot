@@ -230,20 +230,42 @@ test('디버그 관리와 재시작 후 일반 조회, 닉네임 수정 및 삭�
  assert.match(g.send('!리더보드삭제 "첫 닉"'),/삭제 완료/);
  assert.match(g.send('!리더보드'),/없어요/);
 });
-test('듀얼 관리자는 로컬 승인 필수, 동일 닉과 식별 불가 알림 차단',()=>{
- const f=leaderboard(), add='!리더보드추가 A GRIEF';
- assert.equal(f.live('!관리자등록 abcdef12','a'),undefined);
- assert.match(f.live('!관리자신청','a'),/abcdef12/);
- assert.match(f.live(add,'b'),/관리자만/);
+function owned(){
+ const f=leaderboard({admins:'["old"]'});
+ let n=0;
+ f.ctx.java.util.UUID.randomUUID=()=>String(++n).padStart(8,'0');
+ assert.match(f.live('!방장신청','owner'),/00000001/);
+ assert.equal(f.live('!방장등록 00000001','owner'),undefined);
+ assert.match(f.send('!방장등록 00000001'),/완료/);
+ return f;
+}
+test('방장만 관리자 승인·해제 가능, 로컬 관리자 직접 등록 금지',()=>{
+ const f=owned(), add='!리더보드추가 A GRIEF';
+ assert.match(f.live('!관리자신청','a'),/00000002/);
+ assert.equal(f.send('!관리자등록 00000002'),undefined);
+ assert.match(f.live('!관리자추가 00000002','b'),/방장만/);
+ assert.match(f.live(add,'old'),/관리자만/);
  assert.match(f.live(add),/식별/);
  assert.deepEqual(f.calls,[]);
- assert.match(f.send('!관리자등록 abcdef12'),/완료/);
- assert.match(f.send('!관리자등록 abcdef12'),/확인/);
+ assert.match(f.live('!관리자추가 00000002','owner'),/완료/);
+ assert.match(f.live('!관리자목록','owner'),/00000002/);
  assert.match(f.live(add,'a'),/등록 완료/);
- assert.match(f.live('!리더보드삭제 A','b'),/관리자만/);
- assert.match(f.live('!리더보드삭제 A','a'),/삭제 완료/);
- f.send('!관리자초기화');
- assert.match(f.live('!리더보드추가 B GRIEF','a'),/관리자만/);
+ assert.match(f.live('!관리자삭제 00000002','a'),/방장만/);
+ assert.match(f.live('!관리자삭제 00000002','owner'),/완료/);
+ assert.match(f.live('!리더보드삭제 A','a'),/관리자만/);
+ assert.match(f.live('!리더보드삭제 A','owner'),/삭제 완료/);
+});
+test('다른 방 권한 거부, 공개 조회, 만료와 방장 초기화',()=>{
+ const f=owned();
+ f.values['android.conversationTitle']='다른방';
+ assert.match(f.live('!관리자신청','a'),/등록된 방/);
+ assert.match(f.live('!리더보드','a'),/TOP/);
+ f.values['android.conversationTitle']='방';
+ f.live('!관리자신청','a');
+ f.ctx.pendingAdmins['00000002'].until=0;
+ assert.match(f.live('!관리자추가 00000002','owner'),/유효 시간/);
+ assert.match(f.send('!방장초기화'),/초기화/);
+ assert.match(f.live('!리더보드추가 A GRIEF','owner'),/관리자만/);
 });
 test('한포 TOP 15 정렬, 컷 교체, 동점과 16위 거절',()=>{
  const f=leaderboard();
