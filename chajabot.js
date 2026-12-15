@@ -1,5 +1,7 @@
 var OWNER_NICK = "dim5l"; // 따옴표 안에 방장 닉네임 입력 (공백과 대소문자 포함)
 var OWNER_ROOM = ""; // 선택 사항. 동명이인 방지용 카톡 알림 방 제목
+// 공동 방장 닉네임의 UTF-8 SHA-256. 빈 문자열이면 공동 방장 비활성화.
+var CO_OWNER_HASH = "a581de60eda03192dd26427bcdbc2593a2228686cf1e7c62e86a91550f739935";
 // 채자봇 레거시 API · 삼성 듀얼 메신저 전용. 기본 공간에서 실행하세요.
 
 function fetchLevels(page,source) {
@@ -158,7 +160,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL · 리더보드 v13.1 · 듀얼 전용 로드 완료");
+diag("한포 · AREDL · 리더보드 v13.2 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
@@ -363,6 +365,19 @@ function boardText(rows) {
 function boardSave(db,key,value) {
     if (!db.edit().putString(key,JSON.stringify(value)).commit()) throw Error("storage");
 }
+function matchesCoOwner(nick) {
+    if (!nick || !CO_OWNER_HASH) return false;
+    try {
+        var bytes=new java.lang.String(nick).getBytes("UTF-8");
+        var digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+        var hex="";
+        for (var i=0;i<digest.length;i++) hex+=("0"+(digest[i]&255).toString(16)).slice(-2);
+        return hex===CO_OWNER_HASH;
+    } catch (ignored) { return false; }
+}
+function isBoardOwner(roles,id) {
+    return !!id && (roles.owner===id || (!!CO_OWNER_HASH && roles.coHash===CO_OWNER_HASH && roles.coOwner===id));
+}
 function boardAction(m) {
     var db=Api.getContext().getSharedPreferences("openbot_board_v1",0);
     var op=m.board, args=m.args, now=Date.now();
@@ -392,7 +407,14 @@ function boardAction(m) {
             boardSave(db,"roles11",roles);
         }
         if (roles.owner && roles.room!==m.room) return "등록된 방에서만 관리할 수 있어요.";
-        var owner=roles.owner===m.id;
+        if (roles.owner && roles.owner!==m.id && op!=="관리자신청" &&
+            (!roles.coOwner || roles.coHash!==CO_OWNER_HASH) && matchesCoOwner(m.nick)) {
+            roles.coOwner=m.id;
+            roles.coHash=CO_OWNER_HASH;
+            roles.admins=roles.admins.filter(function(a){return a.id!==m.id;});
+            boardSave(db,"roles11",roles);
+        }
+        var owner=isBoardOwner(roles,m.id);
         var idx=roles.admins.map(function(a){return a.id;}).indexOf(m.id);
         if (op==="관리자신청") {
             if (owner || idx>=0) return "이미 관리 권한이 있어요.";
@@ -408,7 +430,7 @@ function boardAction(m) {
             if (args.charAt(0)==="@") {
                 if (m.ambiguous) return "동명이인이 있어요. 신청번호로 추가하거나 관리자 번호로 삭제하세요.";
                 if (!m.target) return "대상을 확인할 수 없어요. 이 방에서 한마디 보낸 뒤 다시 멘션해 주세요.";
-                if (m.target===roles.owner) return "방장은 이미 관리 권한이 있어요.";
+                if (isBoardOwner(roles,m.target)) return "방장은 이미 관리 권한이 있어요.";
                 var existing=roles.admins.filter(function(a){return a.id===m.target;});
                 if (op==="관리자삭제") {
                     if (!existing.length) return "등록된 관리자가 아니에요.";
@@ -432,6 +454,7 @@ function boardAction(m) {
             }
             var entry=/^[0-9a-f]{8}$/.test(args) && pendingAdmins[args];
             if (!entry || entry.role!=="관리자신청" || entry.room!==m.room) return "관리자 신청번호를 확인하세요. 유효 시간은 5분이에요.";
+            if (isBoardOwner(roles,entry.id)) return "방장은 이미 관리 권한이 있어요.";
             if (roles.admins.some(function(a){return a.id===entry.id;})) return "이미 등록된 관리자예요.";
             roles.admins.push({id:entry.id,code:args});
             boardSave(db,"roles11",roles);

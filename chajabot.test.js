@@ -348,3 +348,27 @@ test('SDK dual-only example: debug, main, wrong creator, duplicate and stale',()
  f.post();
  assert.deepEqual(f.sent,['퐁!']);
 });
+test('공동 방장 연결, 이전 설정 보존, 양방향 관리와 동명이인 차단',()=>{
+ const store={roles11:JSON.stringify({owner:'a',nick:'dim5l',room:'title:방',title:'',admins:[{id:'old',code:'12345678'}]})};
+ const f=leaderboard(store), nick='공동 방장 (모 120)';
+ const hash=()=>require('node:crypto').createHash('sha256');
+ f.ctx.CO_OWNER_HASH=hash().update(nick).digest('hex');
+ f.ctx.java.lang.String=class{constructor(s){this.getBytes=()=>Buffer.from(s)}};
+ f.ctx.java.security={MessageDigest:{getInstance:()=>({digest:b=>new Int8Array(hash().update(b).digest())})}};
+ f.values['android.conversationTitle']='다른방';
+ assert.match(f.live('!관리자목록','wrong',nick),/등록된 방/);
+ f.values['android.conversationTitle']='방';
+ assert.match(f.live('!관리자목록','b',nick),/12345678/);
+ assert.match(f.live('!관리자목록','fake',nick),/방장만/);
+ assert.match(f.live('!관리자삭제 12345678','b','변경'),/삭제 완료/);
+ f.live('안녕','c','멤버');
+ assert.match(f.live('!관리자추가 @멤버','b','변경'),/추가 완료/);
+ assert.match(f.live('!관리자삭제 @멤버','a','dim5l'),/삭제 완료/);
+ assert.match(f.live('!관리자삭제 @변경','a','dim5l'),/방장은/);
+ const g=leaderboard(store);
+ g.ctx.CO_OWNER_HASH=f.ctx.CO_OWNER_HASH;
+ assert.match(g.live('!리더보드추가 A GRIEF','b'),/등록 완료/);
+ assert.match(g.live('!리더보드삭제 A','a'),/삭제 완료/);
+ g.send('!방장초기화');
+ assert.match(g.live('!관리자목록','b'),/방장만/);
+});
