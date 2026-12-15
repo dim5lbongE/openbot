@@ -304,13 +304,13 @@ test('코드 닉네임 최초 연결, 동명이인 거부, 방 조건과 설정 
  assert.match(f.live('!관리자삭제 abcdef12','x','Boss'),/방장만/);
  assert.match(f.live('!관리자목록','next','Next'),/없음/);
 });
-test('순위봇 멘션으로 즉시 부여·취소, 공백 닉네임과 권한 검사',()=>{
+test('dim5l 멘션으로 즉시 부여·취소, 공백 닉네임과 권한 검사',()=>{
  const f=leaderboard();
  assert.equal(f.live('안녕','a','두 글자'),undefined);
  assert.match(f.live('!관리자추가 @두 글자','b','일반'),/방장만/);
- assert.match(f.live('!관리자추가 @두 글자','owner','순위봇'),/추가 완료/);
+ assert.match(f.live('!관리자추가 @두 글자','owner','dim5l'),/추가 완료/);
  assert.match(f.live('!리더보드추가 A GRIEF','a','새닉'),/등록 완료/);
- assert.match(f.live('!관리자삭제 @새닉','owner','순위봇'),/삭제 완료/);
+ assert.match(f.live('!관리자삭제 @새닉','owner','dim5l'),/삭제 완료/);
  assert.match(f.live('!리더보드삭제 A','a','새닉'),/관리자만/);
 });
 test('멘션 대상 미확인, 동명이인, 다른 방과 시간 만료는 승인하지 않음',()=>{
@@ -318,11 +318,19 @@ test('멘션 대상 미확인, 동명이인, 다른 방과 시간 만료는 승�
  f.values['android.conversationTitle']='옆방';
  f.live('안녕','x','타인');
  f.values['android.conversationTitle']='방';
- assert.match(f.live('!관리자추가 @타인','o','순위봇'),/확인할 수 없/);
+ assert.match(f.live('!관리자추가 @타인','o','dim5l'),/확인할 수 없/);
  f.live('안녕','a','동명'); f.live('안녕','b','동명');
- assert.match(f.live('!관리자추가 @동명','o','순위봇'),/동명이인/);
+ assert.match(f.live('!관리자추가 @동명','o','dim5l'),/동명이인/);
  f.live('안녕','c','옛날');
  f.ctx.observed.forEach(x=>x.time=0);
- assert.match(f.live('!관리자추가 @옛날','o','순위봇'),/확인할 수 없/);
- assert.match(f.live('!관리자목록','o','순위봇'),/없음/);
+ assert.match(f.live('!관리자추가 @옛날','o','dim5l'),/확인할 수 없/);
+ assert.match(f.live('!관리자목록','o','dim5l'),/없음/);
+});
+test('v13.1 dim5l로 전환 시 이전 권한 해제, 기록 유지',()=>{
+ const f=leaderboard({roles11:JSON.stringify({owner:'bot',nick:'순위봇',room:'title:방',title:'',admins:[{id:'old',code:'12345678'}]})});
+ f.send('!리더보드추가 A GRIEF');
+ assert.match(f.live('!관리자목록','bot','순위봇'),/방장만/);
+ assert.match(f.live('!관리자목록','main','dim5l'),/없음/);
+ assert.match(f.live('!리더보드삭제 A','old','닉'),/관리자만/);
+ assert.match(f.live('!리더보드','old','닉'),/GRIEF/);
 });

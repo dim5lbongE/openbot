@@ -1,4 +1,4 @@
-var OWNER_NICK = "순위봇"; // 따옴표 안에 방장 닉네임 입력 (공백과 대소문자 포함)
+var OWNER_NICK = "dim5l"; // 따옴표 안에 방장 닉네임 입력 (공백과 대소문자 포함)
 var OWNER_ROOM = ""; // 선택 사항. 동명이인 방지용 카톡 알림 방 제목
 // 채자봇 레거시 API · 삼성 듀얼 메신저 전용. 기본 공간에서 실행하세요.
 
@@ -158,7 +158,7 @@ function parseRank(text) {
 function diag(note) {
     try { Log.i("[openbot] " + note, false); } catch (ignored) {}
 }
-diag("한포 · AREDL · 리더보드 v13 · 듀얼 전용 로드 완료");
+diag("한포 · AREDL · 리더보드 v13.1 · 듀얼 전용 로드 완료");
 var lastNotice = 0;
 
 var loadedAt = Date.now();
