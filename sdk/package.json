@@ -1,6 +1,6 @@
 {
   "name": "@dim5l/openbot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OpenBot command router with Samsung Dual Messenger Chajabot example",
   "main": "index.js",
   "files": ["index.js", "openbot.chajabot.js", "example.js"],

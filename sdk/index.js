@@ -13,6 +13,20 @@ function OpenBot(options) {
         return bot;
     }
     bot.command=function(name,fn){return register(commands,name,fn);};
+    bot.replies=function(answers) {
+        Object.keys(answers).forEach(function(name) {
+            var template=answers[name];
+            if (typeof template!=="string" || !template.trim()) throw Error("Invalid reply: "+name);
+            bot.command(name,function(ctx) {
+                if (!ctx.args && template.indexOf("{내용}")!==-1)
+                    return ctx.reply("예) "+prefix+name+" 안녕하세요");
+                ctx.reply(template.replace(/\{(닉네임|내용)\}/g,function(_,key) {
+                    return key==="닉네임" ? (ctx.sender || "친구") : ctx.args;
+                }));
+            });
+        });
+        return bot;
+    };
     bot.on=function(event,fn){return register(events,event,fn);};
     bot.start=function(){active=true;return bot;};
     bot.stop=function(){active=false;return bot;};

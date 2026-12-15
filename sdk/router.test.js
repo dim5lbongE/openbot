@@ -33,3 +33,18 @@ test('async, errors, duplicate commands',async()=>{
 test('compiled Chajabot example is current',()=>{
  assert.equal(require('./build')(),require('node:fs').readFileSync(__dirname+'/openbot.chajabot.js','utf8'));
 });
+test('reply templates preserve user input literally and handle missing values',()=>{
+ const out=[], bot=new OpenBot().replies({'인사':'{닉네임}님 {내용}', '핑':'퐁!'}).start();
+ for(const text of ['!인사 {닉네임} $&', '!인사', '!핑'])
+    bot.dispatch({text,reply:x=>out.push(x)});
+ assert.deepEqual(out,['친구님 {닉네임} $&','예) !인사 안녕하세요','퐁!']);
+});
+test('single-file example auto-generates help from edited table',()=>{
+ const ctx={}, replies=[];
+ require('node:vm').runInNewContext(require('./build')().replace('var 답장 = {','var 답장 = {"인사":"{닉네임}님!",'),ctx);
+ for(const text of ['!인사','!도움말','!따라해 여러 단어'])
+    ctx.response('방',text,'dim5l',true,{reply:x=>replies.push(x)},null,'com.darktornado.chatbot');
+ assert.equal(replies[0],'dim5l님!');
+ assert.match(replies[1],/!인사/);
+ assert.equal(replies[2],'여러 단어');
+});
