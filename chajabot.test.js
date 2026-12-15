@@ -1,7 +1,7 @@
 const vm=require('node:vm'), fs=require('node:fs'), test=require('node:test'), assert=require('node:assert/strict');
-function setup(){
+function setup(script='chajabot.js'){
   const calls=[], ctx={};
-  vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
+  vm.runInNewContext(fs.readFileSync(script,'utf8'),ctx);
   ctx.levelRank=name=>{calls.push(name);const rank=({GRIEF:1,'Tidal Wave':7})[name];return rank?[{name,rank}]:[]};
   function send(msg,room='방',group=true,pkg='com.darktornado.chatbot',multi=false){
     let replies=[];
@@ -72,8 +72,8 @@ test('로드할 때 자동으로 포럼에 접속하지 않음',()=>{
  vm.runInNewContext(fs.readFileSync('chajabot.js','utf8'),ctx);
  assert.equal(ctx.selfCheck,undefined);
 });
-function notification(){
- const f=setup(),{ctx}=f, sent=[],logs=[];
+function notification(script){
+ const f=setup(script),{ctx}=f, sent=[],logs=[];
  ctx.Log={i:t=>logs.push(t)};
  const handle=id=>({id,equals:u=>u?.id===id});
  const profile={app:0,user:95,creator:95};
@@ -333,4 +333,18 @@ test('v13.1 dim5l로 전환 시 이전 권한 해제, 기록 유지',()=>{
  assert.match(f.live('!관리자목록','main','dim5l'),/없음/);
  assert.match(f.live('!리더보드삭제 A','old','닉'),/관리자만/);
  assert.match(f.live('!리더보드','old','닉'),/GRIEF/);
+});
+test('SDK dual-only example: debug, main, wrong creator, duplicate and stale',()=>{
+ const f=notification('sdk/openbot.chajabot.js');
+ assert.equal(f.send('!핑'),'퐁!');
+ assert.equal(f.send('!핑','방',true,'com.kakao.talk'),undefined);
+ f.values['android.text']='!핑';
+ f.profile.user=0; f.post();
+ f.profile.user=95; f.profile.creator=0; f.post();
+ assert.deepEqual(f.sent,[]);
+ f.profile.creator=95; f.post(); f.post();
+ assert.deepEqual(f.sent,['퐁!']);
+ f.n.extras.getParcelableArray=()=>[{getLong:()=>f.ctx.loadedAt-1000,getCharSequence:()=>'!핑'}];
+ f.post();
+ assert.deepEqual(f.sent,['퐁!']);
 });
